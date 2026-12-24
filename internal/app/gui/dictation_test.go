@@ -116,15 +116,11 @@ func TestTheVoiceTakesTheComposersBar(t *testing.T) {
 	p.Click(menu.Rect.Center())
 	p.Frame()
 	for _, s := range speech.Styles {
-		label := dictationStyleLabels[s]
-		if s == speech.Signature {
-			label = "Customize signature…"
-		}
-		if _, ok := p.Semantics().Find(ggui.RoleMenuItem, label); !ok {
+		if _, ok := p.Semantics().Find(ggui.RoleMenuItem, dictationStyleLabels[s]); !ok {
 			t.Errorf("the menu lacks %q", s)
 		}
 	}
-	item, _ := p.Semantics().Find(ggui.RoleMenuItem, "Engineering prompt")
+	item, _ := p.Semantics().Find(ggui.RoleMenuItem, "Engineering")
 	p.Click(item.Rect.Center())
 	p.Frame()
 	if got := dictationStyle(signal.Peek(m.Prefs)); got != speech.Engineering {
@@ -189,7 +185,7 @@ func TestTheMicrophonesMenuChoosesAStyle(t *testing.T) {
 	}
 	p.ClickButton(mic.Rect.Center(), ggui.MouseButtonRight)
 	p.Frame()
-	item, ok := p.Semantics().Find(ggui.RoleMenuItem, "Debug prompt")
+	item, ok := p.Semantics().Find(ggui.RoleMenuItem, "Debug")
 	if !ok {
 		t.Fatalf("no styles on a right click:\n%s", p.Semantics())
 	}
@@ -252,7 +248,7 @@ func TestTheFourthStyleIsTheUsersOwn(t *testing.T) {
 		p.Frame()
 	}
 	press(ggui.RoleButton, "Dictate", ggui.MouseButtonRight)
-	press(ggui.RoleMenuItem, "Customize signature…", ggui.MouseButtonLeft)
+	press(ggui.RoleMenuItem, "Signature", ggui.MouseButtonLeft)
 	press(ggui.RoleTextField, "Signature", ggui.MouseButtonLeft)
 	p.Text("Answer as a haiku. ")
 	press(ggui.RoleButton, "Save", ggui.MouseButtonLeft)

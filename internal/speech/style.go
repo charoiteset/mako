@@ -57,7 +57,7 @@ Always:
 	return b.String()
 }
 
-// Rewrite has text rewritten as instructions say, with the fast model of an agent installed
+// Rewrite has text rewritten as instructions say, with a quick model of an agent installed
 // here, on its own login. The agent runs with no tools, in an empty folder,
 // so words that sound like a command cannot carry one out.
 func Rewrite(ctx context.Context, agents map[string]agentspec.Agent, instructions, text string) (string, error) {
@@ -118,6 +118,11 @@ func rewriter(agents map[string]agentspec.Agent) (agentspec.Launch, agent.OneSho
 		opts := agentspec.ResolveOptions{}
 		if fast, ok := registry.As[agent.FastOneShotModel](name); ok {
 			opts.Model = fast.FastOneShotModel()
+		}
+		if name == "claude" {
+			// Haiku now and then answers in another language or turns a
+			// correction around. Sonnet did not, and takes as long.
+			opts.Model = "sonnet"
 		}
 		launch, err := agentspec.ResolveWith(name, "", nil, nil, opts, agents)
 		if err != nil || launch.IsACP() || launch.Sandbox != "" || len(launch.Command) == 0 {

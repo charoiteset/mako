@@ -72,8 +72,8 @@ func voiceBar(m *model, id string, compact bool) ggui.Widget {
 // dictationStyleLabels are the styles' names, in English for T.
 var dictationStyleLabels = map[speech.Style]string{
 	speech.AsSpoken:    "As spoken",
-	speech.Engineering: "Engineering prompt",
-	speech.Debug:       "Debug prompt",
+	speech.Engineering: "Engineering",
+	speech.Debug:       "Debug",
 	speech.Signature:   "Signature",
 }
 
@@ -94,7 +94,7 @@ func (m *model) dictationStyles(id string) []ui.MenuEntry {
 	for _, s := range speech.Styles {
 		if s == speech.Signature {
 			items = append(items, ui.MenuSeparator(),
-				ui.MenuItem(T("Customize signature…"), func(ggui.UI) { signal.Set(m.dictation.signs(), id) }).
+				ui.MenuItem(T(dictationStyleLabels[s]), func(ggui.UI) { signal.Set(m.dictation.signs(), id) }).
 					Leading(icon("sliders-horizontal").Size(14)).Checked(s == current))
 			continue
 		}
