@@ -52,6 +52,7 @@ var actionCatalog = []ActionSpec{
 	{ID: "prev_diff", Default: "alt+cmd+up", Label: "Previous changed file", WindowPrimary: true},
 	{ID: "open_inbox", Default: "cmd+shift+i", Label: "Open Needs You inbox", WindowPrimary: true},
 	{ID: "side_question", Default: "cmd+/", Label: "Ask a side question", WindowPrimary: true},
+	{ID: "dictate", Default: "cmd+shift+space", Label: "Start or finish dictation", WindowPrimary: true},
 	{ID: "zoom_in", Default: "cmd+=", Label: "Zoom in", WindowPrimary: true},
 	{ID: "zoom_out", Default: "cmd+-", Label: "Zoom out", WindowPrimary: true},
 	{ID: "zoom_reset", Default: "cmd+0", Label: "Reset zoom", WindowPrimary: true},

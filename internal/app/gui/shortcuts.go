@@ -1340,6 +1340,8 @@ func (m *model) shortcutAction(id string) func() {
 				m.openSideQuestion(id)
 			}
 		}
+	case "dictate":
+		return m.toggleDictation
 	case "zoom_in":
 		return m.zoomIn
 	case "zoom_out":

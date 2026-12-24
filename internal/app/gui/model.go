@@ -151,7 +151,6 @@ type model struct {
 	windows         *windowRegistry              // cross-goroutine thread-safe secondary window registry; see window_registry.go
 	sessions        *sessionViewState            // UI-goroutine-only mesh/node/session/attach/unread/launch state; see session_view_state.go
 	prefsWriter     *fileWriter                  // writes gui.json
-	mic             micSlots                     // where Dictation's microphone goes
 	highlight       *fileWriter                  // tells Definition what is selected in a chat
 	persist         *persister                   // writes config.json and themes; see editConfig
 	titleCache      *titleCache                  // titles.json; see titlecache.go
@@ -160,6 +159,7 @@ type model struct {
 	Devices      *ggui.StateValue[deviceList]
 	devicesAt    time.Time
 	window       *ggui.Window       // nil under a probe
+	dictation    dictationState     // what is said into the composer; see dictation.go
 	lookUps      lookUps            // force clicks that look words up; see lookup.go
 	AccountUsage *accountUsageState // session-independent global account quotas; see accountusage.go
 	Races        *raceState         // multi-agent A/B comparison races; see race.go
@@ -261,7 +261,6 @@ func newModel(cfg *config.Config, addr string) *model {
 		windows:       newWindowRegistry(),
 		sessions:      newSessionViewState(cfg),
 		prefsWriter:   &fileWriter{what: "settings"},
-		mic:           micSlots{at: map[string]*micPlace{}, writer: &fileWriter{what: "the microphone's place"}},
 		highlight:     &fileWriter{what: "what is selected in a chat"},
 		titleCache:    loadTitleCache(time.Now()),
 		hl:            newHighlighter(),
@@ -1047,6 +1046,7 @@ func (m *model) openSettings(section string) {
 // shutdown detaches every terminal, flushes state, and closes windows while
 // leaving the standalone daemon and its sessions running undisturbed.
 func (m *model) shutdown() {
+	m.quitDictation()
 	m.stopUpdaterBackground()
 	m.unbindTransferTracker()
 	m.clearSecretDrafts()

@@ -27,6 +27,7 @@ category = "public.app-category.developer-tools"
 
 [macos.plist]
 CFBundleLocalizations = ["en", "ko"]
+NSMicrophoneUsageDescription = "Mako listens while you dictate a message. The recording is turned into text on this Mac and deleted."
 
 [macos.plist.NSAppTransportSecurity]
 NSAllowsArbitraryLoadsInWebContent = true

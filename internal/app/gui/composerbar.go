@@ -260,7 +260,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 	if !compact {
 		row = append(row, contextChip(usage), ghostAcceptChip(m, id, state, input, disabled))
 	}
-	row = append(row, micSlot(m, id), sideQuestionButton(m, id, state, disabled))
+	row = append(row, sideQuestionButton(m, id, state, disabled), dictationButton(m, id, disabled))
 	if state.inTerminal != nil {
 		// The agent's terminal, here, for what only it takes: a dialog no
 		// card shows, a key the agent asks for.
@@ -290,13 +290,14 @@ func composerMenuTrigger(menu *ui.MenuWidget) ggui.Widget {
 	return menu
 }
 
-// composerChip is a calm, monochrome inline toolbar chip: leading icon, label,
+// composerChip is a calm, monochrome inline toolbar chip: leading icon if any, label,
 // and an optional trailing dropdown chevron when selectable.
 func composerChip(glyph, label string, selectable bool) ggui.Widget {
-	parts := []ggui.Widget{
-		icon(glyph).Size(15).Color(skin.Muted),
-		widget.Text(label).Size(13).Color(skin.Muted).NoWrap(),
+	var parts []ggui.Widget
+	if glyph != "" {
+		parts = append(parts, icon(glyph).Size(15).Color(skin.Muted))
 	}
+	parts = append(parts, widget.Text(label).Size(13).Color(skin.Muted).NoWrap())
 	if selectable {
 		parts = append(parts, icon("chevron-down").Size(13).Color(skin.Muted))
 	}

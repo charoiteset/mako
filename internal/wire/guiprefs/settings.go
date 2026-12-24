@@ -92,6 +92,12 @@ type Settings[Backdrop, Avatar, Scope, Project, Space, Team any] struct {
 	// OpenView is how a session's tab opens until it is switched: its
 	// terminal, or its chat for an agent whose conversation mako reads.
 	OpenView string `json:"open_view"`
+	// DictationStyle is how words said into the composer are written: as
+	// they are, "", or one of speech.Styles.
+	DictationStyle string `json:"dictation_style,omitempty"`
+	// DictationSignature is what the user has speech.Signature do to the
+	// words, empty for what it starts as.
+	DictationSignature string `json:"dictation_signature,omitempty"`
 	// OpenLinksIn controls whether clicked http(s) links open in Mako's in-app
 	// browser ("in-app", "loopback-only", or "external"); default "loopback-only".
 	OpenLinksIn string `json:"open_links_in,omitempty"`

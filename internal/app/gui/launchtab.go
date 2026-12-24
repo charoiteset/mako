@@ -481,13 +481,16 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	).Gap(6).RunGap(4).Align(widget.AlignCenter)
 	content := widget.Column(
 		top,
+		dictationNotice(m, id),
 		attachmentStrip(m, l.attachments(m)),
-		field,
+		dictatedText(m, id, field),
 		nameRow,
 		branchRow,
 		quotaWarn,
-		widget.Row(widget.Expanded(options), micSlot(m, id),
-			roundButton("arrow-up", T("Start session"), start, l.Starting)).Gap(6).Align(widget.AlignCenter),
+		dictationBar(m, id, false, widget.Row(widget.Expanded(options),
+			// What a shell is given is a command, typed.
+			ggui.If(not(shell), func() ggui.Widget { return dictationButton(m, id, l.Starting) }),
+			roundButton("arrow-up", T("Start session"), start, l.Starting)).Gap(6).Align(widget.AlignCenter)),
 		errLine,
 	).Gap(6).Stretch()
 	box := widget.Box(content).Fill(skin.Surface1).Border(1, skin.Border).Radius(composerRadius).Pad(8, 12, 8, 12)

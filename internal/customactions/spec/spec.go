@@ -66,6 +66,7 @@ var BuiltinShortcutIDs = []string{
 	"prev_diff",
 	"open_inbox",
 	"side_question",
+	"dictate",
 	"zoom_in",
 	"zoom_out",
 	"zoom_reset",

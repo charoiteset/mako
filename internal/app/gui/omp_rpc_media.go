@@ -363,12 +363,7 @@ func (m *model) ompMediaApplyAudio(id string, state *chatState, c *ompComposerCa
 		state.media.capture = nil
 		if c.kind == "dictation" && m.sessions.isCurrentChat(id, state) {
 			if text := strings.TrimSpace(s.Text); text != "" {
-				draft := signal.Peek(state.draft)
-				last, _ := utf8.DecodeLastRuneInString(draft)
-				if draft != "" && !unicode.IsSpace(last) {
-					draft += " "
-				}
-				m.setComposerDraft(id, draft+text)
+				m.setComposerDraft(id, withDictated(signal.Peek(state.draft), text))
 			}
 		}
 	} else if c.stopWanted {

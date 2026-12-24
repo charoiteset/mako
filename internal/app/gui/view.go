@@ -726,11 +726,12 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 		},
 	)
 	editor := chatText(m, ghostComposerField(m, id, state, field, defaultPlaceholder))
-	editor = m.mentionEditor(id, state, field.Input(), editor)
+	editor = dictatedText(m, id, m.mentionEditor(id, state, field.Input(), editor))
 	bar := composerBar(m, id, state, field.Input(), disabled, compact)
 	rows := []ggui.Widget{
 		hostPresence(state),
 		m.ompMediaComposerStatus(id),
+		dictationNotice(m, id),
 		attachmentStrip(m, m.attachments(id, state)),
 	}
 	gap := 6.0
@@ -746,9 +747,10 @@ func composerBody(m *model, id string, state *chatState, docked, compact bool) g
 		// single line of it, which the empty box keeps as high as they are.
 		attach := widget.Box(widget.HugX(widget.Center(bar.attach))).Height(roundButtonSize)
 		text := widget.Row(widget.Box(widget.EmptyBox()).Height(roundButtonSize), widget.Expanded(editor)).Align(widget.AlignCenter)
-		rows = append(rows, widget.Row(attach, widget.Expanded(text), bar.actions).Gap(6).Align(widget.AlignEnd))
+		rows = append(rows, widget.Row(attach, widget.Expanded(text), dictationBar(m, id, true, bar.actions)).Gap(6).Align(widget.AlignEnd))
 	} else {
-		rows = append(rows, editor, widget.Row(widget.Expanded(bar.controls), bar.actions).Gap(6).Align(widget.AlignCenter))
+		rows = append(rows, editor, dictationBar(m, id, false,
+			widget.Row(widget.Expanded(bar.controls), bar.actions).Gap(6).Align(widget.AlignCenter)))
 	}
 	content := widget.Column(rows...).Gap(gap).Stretch()
 	var box ggui.Widget
