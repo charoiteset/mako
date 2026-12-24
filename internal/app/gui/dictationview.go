@@ -53,12 +53,16 @@ func voiceBar(m *model, id string, compact bool) ggui.Widget {
 	} else {
 		line = widget.Expanded(line)
 	}
-	says := ggui.View(m.dictation.shown(), func(v dictationView) ggui.Widget {
+	var says ggui.Widget = ggui.View(m.dictation.shown(), func(v dictationView) ggui.Widget {
 		if v.Phase == dictationTranscribing {
 			return arrive(widget.Text(T("Transcribing…")).Size(13).Color(skin.Muted).NoWrap())
 		}
 		return muted(widget.Text(fmt.Sprintf("%d:%02d", v.Seconds/60, v.Seconds%60)).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap())
 	})
+	if !compact {
+		// As wide for either, so that the line keeps its length.
+		says = widget.Box(widget.Row(says).Justify(widget.JustifyEnd)).MinWidth(92)
+	}
 	cancel := ui.Tooltip(ui.ButtonWith(icon("x").Size(16).Color(skin.Muted), func(ggui.UI) { m.cancelDictation() }).
 		Ghost().Pad(5).Radius(8).Name(T("Cancel")), T("Cancel"))
 	finish := ui.Tooltip(roundButton("check", T("Finish dictating"), func() { m.dictate(id) }, ggui.Not(listening)), T("Finish dictating"))
@@ -238,22 +242,51 @@ func gigabytes(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/1e9) }
 const (
 	voiceHeight = 24.0
 	voiceStroke = 1.5
-	voiceFrame  = time.Second / 60
-	// The line takes up a sound at once and lets it ring out.
-	voiceAttack  = 40 * time.Millisecond
-	voiceRelease = 220 * time.Millisecond
+	// The line swells with a sound, and settles more slowly after it.
+	voiceAttack  = 60 * time.Millisecond
+	voiceRelease = 160 * time.Millisecond
 )
 
-// voiceLine is a string at rest in silence, which the voice sets vibrating.
+// voiceMotion is how the voice's line moves. It is the dictation's and not
+// the widget's, so that a composer built anew shows the line where it was.
+type voiceMotion struct {
+	last time.Time
+	t    float64 // seconds it has moved for
+	loud swell   // how far the voice moves the line, 0 to 1
+	work swell   // and how far the ripple does
+}
+
+func (v *voiceMotion) step(now time.Time, heard float64, working bool) {
+	if v.last.IsZero() {
+		v.last = now
+	}
+	since := now.Sub(v.last)
+	v.last = now
+	v.t += since.Seconds()
+	v.loud.follow(heard, since)
+	v.work.follow(pick(working, 1.0, 0.0), since)
+}
+
+// A swell is a value that follows another as a damped spring does: its speed
+// changes without a jump too, however suddenly the other does.
+type swell struct{ at, speed float64 }
+
+func (s *swell) follow(to float64, since time.Duration) {
+	pull := 1 / pick(to > s.at, voiceAttack, voiceRelease).Seconds()
+	dt := since.Seconds()
+	off := s.at - to
+	push := (s.speed + pull*off) * dt
+	left := math.Exp(-pull * dt)
+	s.at = to + (off+push)*left
+	s.speed = (s.speed - pull*push) * left
+}
+
+// voiceLine is a string at rest in silence, which the voice sets waving.
 // While the voice is transcribed a ripple runs along it.
 type voiceLine struct {
 	m     *model
 	phase ggui.Readable[dictationPhase]
 	path  ggui.Path
-
-	start, last time.Time
-	loud        float64 // how far the voice moves the line, 0 to 1
-	work        float64 // and how far the ripple does
 
 	ink     color.Color
 	reduced bool
@@ -265,57 +298,56 @@ func (l *voiceLine) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (l *voiceLine) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	now := ggui.FrameTime()
-	if l.start.IsZero() {
-		l.start, l.last = now, now
-	}
-	since := now.Sub(l.last)
-	l.last = now
 	working := signal.Peek(l.phase) == dictationTranscribing
 	heard := 0.0
 	if run := l.m.dictation.run; !working && run != nil && run.rec != nil {
 		heard = run.rec.Level()
 	}
-	l.loud = follow(l.loud, heard, since, pick(heard > l.loud, voiceAttack, voiceRelease))
-	l.work = follow(l.work, pick(working, 1.0, 0.0), since, voiceRelease)
-
-	t := now.Sub(l.start).Seconds()
-	if l.reduced {
-		t = 0
+	now := ggui.FrameTime()
+	if !working || !l.reduced {
+		now = ggui.Now() // every frame the display has, so none is uneven
 	}
-	const step = 2.0
+	v := &l.m.dictation.voice
+	v.step(now, heard, working)
+	l.draw(v, r)
+	dst.StrokePath(&l.path, voiceStroke, l.ink)
+}
+
+// draw has l's path be the line in r, as curves through points on it.
+func (l *voiceLine) draw(v *voiceMotion, r ggui.Rect) {
+	t := pick(l.reduced, 0, v.t)
+	width := r.Size.W
 	middle, reach := r.Origin.Y+r.Size.H/2, (r.Size.H-voiceStroke)/2
+	at := func(x float64) float64 {
+		y := v.loud.at*wave(x, width, t) + v.work.at*ripple(x, width, t)
+		return middle + reach*min(max(y, -1), 1)
+	}
+	step := width / math.Ceil(max(width, 1)/5)
 	l.path.Reset()
 	l.path.MoveTo(r.Origin.X, middle)
-	for x := step; x < r.Size.W; x += step {
-		y := l.loud*vibration(x, r.Size.W, t) + l.work*ripple(x, r.Size.W, t)
-		l.path.LineTo(r.Origin.X+x, middle+reach*min(max(y, -1), 1))
+	x, y := step, at(step)
+	for x+step < width-step/2 {
+		nx, ny := x+step, at(x+step)
+		l.path.QuadTo(r.Origin.X+x, y, r.Origin.X+(x+nx)/2, (y+ny)/2)
+		x, y = nx, ny
 	}
-	l.path.LineTo(r.Origin.X+r.Size.W, middle)
-	dst.StrokePath(&l.path, voiceStroke, l.ink)
-	if !working || !l.reduced {
-		ggui.WakeAt(now.Add(voiceFrame))
-	}
+	l.path.QuadTo(r.Origin.X+x, y, r.Origin.X+width, middle)
 }
 
-// follow moves v toward to, most of the way within pace.
-func follow(v, to float64, since, pace time.Duration) float64 {
-	return to + (v-to)*math.Exp(-float64(since)/float64(pace))
-}
-
-// vibration is where a string width wide, held at both ends, is at x after t
-// seconds, from -1 to 1: waves of unlike lengths that run against each other,
-// so that it never repeats itself.
-func vibration(x, width, t float64) float64 {
-	held := math.Sqrt(math.Sin(math.Pi * x / width))
-	swell := 0.7 + 0.3*math.Sin(x/83-t*2.3)
-	return held * swell * (0.55*math.Sin(x/9-t*13) + 0.3*math.Sin(x/5.5+t*17) + 0.15*math.Sin(x/17-t*7))
+// wave is where a string width wide, held at both ends, is at x after t
+// seconds, from -1 to 1: two long waves that run the same way, one a little
+// faster, so that it flows and does not repeat itself.
+func wave(x, width, t float64) float64 {
+	length := min(width/2, 90)
+	turn := 2 * math.Pi * x / length
+	return math.Sin(math.Pi*x/width) * (0.65*math.Sin(turn-t*7) + 0.35*math.Sin(turn*0.62-t*5.2+1))
 }
 
 // ripple is a short wave that runs the string's width, over and over.
 func ripple(x, width, t float64) float64 {
-	const lap, reach = 1.5, 42.0 // seconds, and points to each side
+	const lap = 1.6           // seconds
+	reach := min(width/4, 48) // points to each side
 	at := math.Mod(t/lap, 1)*(width+4*reach) - 2*reach
 	off := (x - at) / reach
-	return 0.45 * math.Exp(-off*off) * math.Sin(x/7-t*4)
+	return 0.45 * math.Sin(math.Pi*x/width) * math.Exp(-off*off) * math.Cos(2.4*off)
 }

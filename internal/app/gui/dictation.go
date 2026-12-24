@@ -58,6 +58,8 @@ type dictationState struct {
 	run  *dictationRun
 	// held is the run that lasts while fn is held, nil without one.
 	held *dictationRun
+	// voice is the motion of the line that shows it.
+	voice voiceMotion
 	// rewritten is the last dictation a style changed, to be put back.
 	rewritten rewrittenDictation
 	// signing is the box, by its session or tab, that asks for the user's
@@ -236,7 +238,7 @@ func (m *model) startDictation(id string) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	run := &dictationRun{id: id, box: m.dictationBox(id), ctx: ctx, cancel: cancel, dir: dir}
-	m.dictation.run = run
+	m.dictation.run, m.dictation.voice = run, voiceMotion{}
 	m.showDictation(dictationView{Session: id, Phase: dictationStarting})
 	if run.box.root.Path != "" {
 		m.listProjectFiles(run.box.root, func(r *protocol.SearchResult, _ error) {

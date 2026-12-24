@@ -5,8 +5,11 @@ package speech
 import (
 	"context"
 	"errors"
+	"math"
 	"runtime"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
@@ -69,7 +72,12 @@ func Allowed(ctx context.Context) (bool, error) {
 }
 
 // A Recording is the microphone being recorded to a file.
-type Recording struct{ recorder objc.ID }
+type Recording struct {
+	recorder objc.ID
+	level    atomic.Uint64 // the bits of a float64
+	done     chan struct{}
+	metered  sync.WaitGroup
+}
 
 // Record records the microphone to a WAV file at path until Stop.
 func Record(path string) (*Recording, error) {
@@ -102,16 +110,34 @@ func Record(path string) (*Recording, error) {
 			recorder.Send(objc.RegisterName("release"))
 			return
 		}
-		r = &Recording{recorder: recorder}
+		r = &Recording{recorder: recorder, done: make(chan struct{})}
 	})
 	if r == nil {
 		return nil, errors.New("the microphone could not be started")
 	}
+	r.metered.Go(r.meter)
 	return r, nil
 }
 
-// Level is how loud the microphone is now, from 0, a quiet room, to 1.
-func (r *Recording) Level() float64 {
+// Level is how loud the microphone is now, from 0, a quiet room, to 1. It
+// takes no time, so it can be asked for while painting.
+func (r *Recording) Level() float64 { return math.Float64frombits(r.level.Load()) }
+
+// meter keeps the level until Stop.
+func (r *Recording) meter() {
+	tick := time.NewTicker(time.Second / 40)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.done:
+			return
+		case <-tick.C:
+			pooled(func() { r.level.Store(math.Float64bits(r.measure())) })
+		}
+	}
+}
+
+func (r *Recording) measure() float64 {
 	const floor, ceiling = -50.0, -24.0 // decibels: a quiet room, and speech at a desk
 	r.recorder.Send(objc.RegisterName("updateMeters"))
 	db := float64(objc.Send[float32](r.recorder, objc.RegisterName("averagePowerForChannel:"), 0))
@@ -120,6 +146,8 @@ func (r *Recording) Level() float64 {
 
 // Stop ends the recording and completes its file. It is called once.
 func (r *Recording) Stop() {
+	close(r.done)
+	r.metered.Wait()
 	pooled(func() {
 		r.recorder.Send(objc.RegisterName("stop"))
 		r.recorder.Send(objc.RegisterName("release"))

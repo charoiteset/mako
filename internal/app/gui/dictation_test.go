@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
@@ -159,21 +160,63 @@ func TestRewrittenWordsTakeThePlaceOfThoseSaid(t *testing.T) {
 }
 
 func TestTheVoiceLineStaysWithinItsEnds(t *testing.T) {
-	const width = 300.0
-	for i := range 200 {
-		at := float64(i) / 20
-		for x := 0.0; x <= width; x += 2 {
-			if y := vibration(x, width, at); math.Abs(y) > 1 || math.IsNaN(y) {
-				t.Fatalf("vibration(%v, %v) = %v", x, at, y)
+	for _, width := range []float64{72, 300, 900} {
+		for i := range 200 {
+			at := float64(i) / 20
+			for x := 0.0; x <= width; x += 2 {
+				for _, y := range []float64{wave(x, width, at), ripple(x, width, at)} {
+					if !(math.Abs(y) <= 1) {
+						t.Fatalf("at %v of %v after %v s the line is at %v", x, width, at, y)
+					}
+				}
+			}
+			for _, x := range []float64{0, width} {
+				if y := math.Abs(wave(x, width, at)) + math.Abs(ripple(x, width, at)); y > 1e-9 {
+					t.Fatalf("the line's end moved to %v", y)
+				}
 			}
 		}
-		if y := vibration(0, width, at); y != 0 {
-			t.Fatalf("the line's end moved to %v", y)
+	}
+}
+
+// A meter jumps from one reading to the next, ten times a second or so. The
+// line must not, whatever the pace of the display.
+func TestTheVoiceLineSwellsWithoutAJump(t *testing.T) {
+	for _, rate := range []int{30, 60, 120} {
+		var s swell
+		frame := time.Second / time.Duration(rate)
+		top, fastest, last := 0.0, 0.0, 0.0
+		for i := range 4 * rate {
+			heard := pick(i*10/rate%4 < 2, 1.0, 0.1)
+			s.follow(heard, frame)
+			fastest = max(fastest, math.Abs(s.at-last)/frame.Seconds())
+			top, last = max(top, s.at), s.at
+			if s.at < -0.01 || s.at > 1.01 {
+				t.Fatalf("at %d Hz the line overshot to %v", rate, s.at)
+			}
+		}
+		if top < 0.8 || fastest > 8 {
+			t.Errorf("at %d Hz it reached %v, at up to %v a second", rate, top, fastest)
+		}
+		for range rate {
+			s.follow(0, frame)
+		}
+		if s.at > 0.02 {
+			t.Errorf("a second of silence leaves it at %v", s.at)
 		}
 	}
-	loud := follow(0, 1, voiceAttack*3, voiceAttack)
-	if loud < 0.9 || follow(1, 0, voiceAttack, voiceRelease) < 0.8 {
-		t.Error("the line does not rise fast and settle slowly")
+}
+
+func TestTheVoiceLineOutlivesItsWidget(t *testing.T) {
+	m := &model{}
+	m.dictation.voice = voiceMotion{t: 3, loud: swell{at: 0.8}}
+	shape := func() ggui.Rect {
+		l := &voiceLine{m: m, phase: ggui.Const(dictationListening)}
+		l.draw(&m.dictation.voice, ggui.Rct(ggui.Pt(0, 0), ggui.Sz(400, voiceHeight)))
+		return l.path.Bounds()
+	}
+	if a, b := shape(), shape(); a != b || a.Size.H < 4 {
+		t.Errorf("the line went from %v to %v as its widget was built anew", a, b)
 	}
 }
 
