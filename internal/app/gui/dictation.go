@@ -56,6 +56,8 @@ type dictationView struct {
 type dictationState struct {
 	view *ggui.StateValue[dictationView]
 	run  *dictationRun
+	// held is the run that lasts while fn is held, nil without one.
+	held *dictationRun
 	// rewritten is the last dictation a style changed, to be put back.
 	rewritten rewrittenDictation
 	// signing is the box, by its session or tab, that asks for the user's

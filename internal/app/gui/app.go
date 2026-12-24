@@ -112,6 +112,7 @@ func Run(cfg *config.Config, addr string) error {
 		case <-ctx.Done():
 		}
 	}()
+	defer putBackFnAction()
 	return app.Run()
 }
 
@@ -123,6 +124,8 @@ func setup(m *model) {
 	if m.window != nil {
 		signal.OnCleanup(m.bindTransferTracker())
 		signal.OnCleanup(watchLookUps(m))
+		signal.OnCleanup(watchDictationKey(m))
+		signal.OnCleanup(ownFnKey(m))
 	}
 	// A click on a notification opens what it was about.
 	m.host.OnNotification(func(r ggui.NotificationResponse) {
