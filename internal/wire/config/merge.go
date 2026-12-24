@@ -696,6 +696,16 @@ func MergeAutoNameSessions(base, ours, theirs bool, rep *MergeReport) bool {
 	return MergeScalar("auto_name_sessions", base, ours, theirs, eqBool, rep)
 }
 
+// MergeFollowUp merges FollowUp three ways.
+func MergeFollowUp(base, ours, theirs string, rep *MergeReport) string {
+	same := func(a, b string) bool {
+		a, _ = ParseFollowUp(a)
+		b, _ = ParseFollowUp(b)
+		return a == b
+	}
+	return MergeScalar("follow_up", base, ours, theirs, same, rep)
+}
+
 func normMCPMode(raw string) string {
 	norm, err := agentspec.NormalizeMCPMode(raw)
 	if err != nil {
