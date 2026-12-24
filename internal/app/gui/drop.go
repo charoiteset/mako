@@ -129,7 +129,7 @@ func dropOn(w ggui.Widget, over *ggui.StateValue[bool], moved func(pathDrag), dr
 }
 
 // framed draws a frame around w, a whole chat or new session's tab, while
-// files are held over it, as a pane has one while a tab is.
+// files are held over it: white in the dark theme, near black in the light.
 func framed(w ggui.Widget, over ggui.Readable[bool]) ggui.Widget {
 	return ggui.View(over, func(o bool) ggui.Widget { return surface.Widget(&dropFrame{child: w, over: o}) })
 }
@@ -141,7 +141,7 @@ type dropFrame struct {
 }
 
 func (f *dropFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	f.border = ggui.ResolveColor(skin.AccentBright, env)
+	f.border = ggui.ResolveColor(skin.Fg, env)
 	return ggui.MeasureWidget(f.child, c, env)
 }
 
