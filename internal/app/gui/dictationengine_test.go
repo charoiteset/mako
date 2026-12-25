@@ -12,6 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/speech"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -251,4 +252,35 @@ func TestANoticeLeadsToTheEngines(t *testing.T) {
 		_, other := p.Semantics().Find(ggui.RoleButton, "Choose another")
 		return download && other
 	})
+}
+
+func TestTheSettingsLineUp(t *testing.T) {
+	m, _ := dictationProbe(t)
+	signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: dictationPlugin, State: protocol.PluginRunning, Settings: []*protocol.PluginSetting{
+		{Key: engineSetting, Type: "select", Label: "Speech engine", Value: "Built in", Options: []string{"Built in", "Whisper", "Groq"}},
+		{Key: groqKeySetting, Type: "secret", Label: "Groq API key"},
+		{Key: modelSetting, Type: "string", Label: "Model"},
+	}}})
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.WithEnv(skin.Theme(skin.Dark).Apply, pluginSettings(m))
+	}, ggui.Sz(800, 900))
+	t.Cleanup(p.Close)
+	p.Frame()
+	model, ok := p.Semantics().Find(ggui.RoleCombobox, "Model")
+	if !ok {
+		t.Fatal("no list of models")
+	}
+	engine, ok := p.Semantics().Find(ggui.RoleButton, "Speech engine")
+	if !ok {
+		t.Fatal("no list of engines")
+	}
+	key, ok := p.Semantics().Find(ggui.RoleTextField, "Groq API key")
+	if !ok {
+		t.Fatal("no field for the key")
+	}
+	for name, r := range map[string]ggui.Rect{"engine": engine.Rect, "key": key.Rect} {
+		if r.Origin.X != model.Rect.Origin.X || r.Size != model.Rect.Size {
+			t.Errorf("the %s is at %v, the model at %v", name, r, model.Rect)
+		}
+	}
 }

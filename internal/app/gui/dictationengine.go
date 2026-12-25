@@ -218,10 +218,10 @@ func engineRow(m *model, s *protocol.PluginSetting) ggui.Widget {
 		}
 		face := widget.Row(widget.Expanded(widget.Text(s.GetValue()).NoWrap()), icon("chevron-down").Size(16).Color(skin.Muted)).Align(widget.AlignCenter)
 		pop := ui.PopoverWith(face, widget.Column(options...).Stretch()).
-			Key(open).Width(200).Pad(4).Align(widget.PopupEnd).Name(s.GetLabel()).
+			Key(open).Width(pluginFieldWidth).Pad(4).Align(widget.PopupEnd).Name(s.GetLabel()).
 			BindOpen(signal.Bind(signal.Getter(open), signal.Setter(open)))
-		pop.Trigger().Pad(4, 8, 4, 10) // as high as a Select
-		return row(s.GetLabel(), hint, widget.Box(pop).Width(200))
+		pop.Trigger().Pad(0, 8, 0, 10)
+		return row(s.GetLabel(), hint, widget.Box(pop).Width(pluginFieldWidth).Height(32)) // as high as the fields under it
 	})
 }
 
@@ -301,7 +301,7 @@ func modelRow(m *model, s *protocol.PluginSetting) ggui.Widget {
 			shown = name
 			m.actOnPlugin(&protocol.PluginAction{PluginId: dictationPlugin, Op: protocol.PluginSet, Key: modelSetting, Value: values[name]})
 		})).Options(names).Name(s.GetLabel())
-		return row(s.GetLabel(), s.GetDescription(), widget.Box(pick).Width(200))
+		return row(s.GetLabel(), s.GetDescription(), widget.Box(pick).Width(pluginFieldWidth))
 	})
 }
 

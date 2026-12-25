@@ -486,6 +486,17 @@ func settingRowWithBadges(title string, badges []ggui.Widget, hint string, contr
 	).Gap(24)).Pad(14, 16)
 }
 
+// pluginFieldWidth is how wide the lists and text fields of plugins' settings
+// are, so that they line up in a card.
+const pluginFieldWidth = 200
+
+// pluginTextField is a single line to type a plugin's setting in. A group
+// centers its text whatever the font, where a TextField leaves the room that a
+// short font does not need below it.
+func pluginTextField(input *ui.GroupTextInputWidget) ggui.Widget {
+	return widget.Box(ui.InputGroup(input)).Width(pluginFieldWidth)
+}
+
 // pluginSettingRow is a setting's row, its control as its type is.
 func pluginSettingRow(m *model, id string, s *protocol.PluginSetting, selectedScope string) ggui.Widget {
 	key := s.GetKey()
@@ -548,7 +559,7 @@ func pluginSettingRow(m *model, id string, s *protocol.PluginSetting, selectedSc
 	case "select":
 		v := effectiveVal
 		control = withReset(widget.Box(ui.Select(ggui.Bind(func(read ggui.Read) string { return v }, func(turn ggui.UI, x string) { v = x; set(x) })).
-			Options(s.GetOptions()).Name(label)).Width(200))
+			Options(s.GetOptions()).Name(label)).Width(pluginFieldWidth))
 	case "secret":
 		draft := ggui.State("")
 		save := func(v string) {
@@ -570,8 +581,8 @@ func pluginSettingRow(m *model, id string, s *protocol.PluginSetting, selectedSc
 		} else {
 			placeholder = pick(s.GetSet(), T("Set; type to replace it"), T("Not set"))
 		}
-		field := ui.TextField(draft).Key("secret:" + id + ":" + key + ":" + actionScope).Password().Placeholder(placeholder).Name(label).OnCommit(save)
-		parts := []ggui.Widget{widget.Box(field).Width(220)}
+		field := ui.BareTextInput(draft).Key("secret:" + id + ":" + key + ":" + actionScope).Password().Placeholder(placeholder).Name(label).OnCommit(save)
+		parts := []ggui.Widget{pluginTextField(field)}
 		if applies && overridden {
 			parts = append(parts, ui.Button(T("Reset to default"), func(ggui.UI) { set("") }).Outline())
 		} else if !applies && s.GetSet() {
@@ -587,8 +598,8 @@ func pluginSettingRow(m *model, id string, s *protocol.PluginSetting, selectedSc
 				set(v)
 			}
 		}
-		field := ui.TextField(draft).Key("setting:" + id + ":" + key + ":" + actionScope + ":" + effectiveVal).Name(label).OnCommit(save)
-		control = withReset(widget.Box(field).Width(220))
+		field := ui.BareTextInput(draft).Key("setting:" + id + ":" + key + ":" + actionScope + ":" + effectiveVal).Name(label).OnCommit(save)
+		control = withReset(pluginTextField(field))
 	}
 	return settingRowWithBadges(label, badges, description, control)
 }
