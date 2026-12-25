@@ -59,7 +59,7 @@ Dock badge goes through the Objective-C runtime.
 | Target | |
 |---|---|
 | `make build` | `bin/mako`, `bin/makod`, `bin/mako-core` and `bin/mako-gui`, stamped with `git describe` as their version |
-| `make app` | `bin/mako.app`, the desktop app bundled for macOS by `ggui build` from `ggui.toml` and signed ad hoc |
+| `make app` | `bin/mako.app`, the desktop app bundled for macOS by `ggui build` from `ggui.toml` and signed with your Apple Development certificate, or ad hoc without one |
 | `make dev` | Runs the desktop app with `ggui dev`, rebuilding and restarting it whenever its code changes |
 | `make test` | `go test ./...` |
 | `make vet` | Runs `make gui-vet`, vets Go packages including e2e, and compiles the e2e tests |

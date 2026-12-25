@@ -29,8 +29,8 @@ GGUI_CLI_VERSION ?= $(shell sed -n 's/^GGUI_CLI_VERSION=//p' release/toolchain.e
 GGUI ?= go run github.com/ironpark/ggui/cmd/ggui@$(GGUI_CLI_VERSION)
 
 # app bundles the desktop app for macOS with the ggui command, from ggui.toml,
-# signed ad hoc: posting native notifications takes an app with a bundle
-# identifier. The bundle's version is the latest tag's X.Y.Z, which
+# signed by release/sign-local.sh so macOS keeps its permissions across builds:
+# posting native notifications takes an app with a bundle identifier. The bundle's version is the latest tag's X.Y.Z, which
 # Info.plist needs plain; the program is stamped with $(VERSION) as `build`'s are.
 APP_VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+){0,2}' | head -n 1)
 
@@ -39,6 +39,7 @@ app:
 	$(GGUI) build --target macos --tags gostty_noembed,wasmtime_noembed \
 		--dylib bin/macos-libs/libgostty_zigo.dylib --dylib bin/macos-libs/libwasmtime.dylib \
 		$(if $(APP_VERSION),--version "$(APP_VERSION)") --out bin --ldflags "$(LDFLAGS)" ./cmd/mako-gui
+	./release/sign-local.sh bin/mako.app
 
 # dev runs the desktop app with the ggui command, rebuilding and restarting
 # it whenever its code changes.
