@@ -55,6 +55,23 @@ func GetWhisper(ctx context.Context, progress func(int64)) error {
 	return DownloadModel(ctx, progress)
 }
 
+// DeleteWhisper deletes the model, and whisper.cpp where Mako unpacked it.
+// Homebrew's is left: it is small, and other programs may use it.
+func DeleteWhisper() error {
+	model, err := ModelPath()
+	if err != nil {
+		return err
+	}
+	dir, err := unpackedWhisper()
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(model); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
 func installWhisper(ctx context.Context) error {
 	if runtime.GOOS != "windows" {
 		brew, err := safeexec.FindBinary("brew")

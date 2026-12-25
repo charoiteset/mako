@@ -1,11 +1,13 @@
 package gui
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/speech"
@@ -90,9 +92,73 @@ func TestWhisperIsOfferedUntilItIsHere(t *testing.T) {
 	if text, download := whisperStatus(whisperView{Problem: "no internet"}); text != "no internet" || !download {
 		t.Errorf("after a failure: %q, %v", text, download)
 	}
-	p := ggui.ProbeBuilder(func() ggui.Widget { return pluginSettings(m) }, ggui.Sz(800, 900))
-	defer p.Close()
-	probeUntil(t, p, "the settings' download", func() bool {
+	p := engineSettings(t, m)
+	click(t, p, ggui.RoleButton, "Speech engine")
+	probeUntil(t, p, "Whisper's download in the list", func() bool {
+		p.Frame()
+		_, ok := p.Semantics().Find(ggui.RoleButton, "Download Whisper")
+		_, del := p.Semantics().Find(ggui.RoleButton, "Delete Whisper")
+		return ok && !del
+	})
+}
+
+// engineSettings is the dictation plugin's card, with its list of engines.
+func engineSettings(t *testing.T, m *model) *ggui.Probe {
+	t.Helper()
+	signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: dictationPlugin, State: protocol.PluginRunning, Settings: []*protocol.PluginSetting{
+		{Key: engineSetting, Type: "select", Label: "Speech engine", Value: string(engineWhisper), Options: []string{"Built in", "Whisper", "Groq"}},
+	}}})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Stack(pluginSettings(m), confirmDialog(m)) }, ggui.Sz(800, 900))
+	t.Cleanup(p.Close)
+	return p
+}
+
+func click(t *testing.T, p *ggui.Probe, role ggui.Role, name string) {
+	t.Helper()
+	var at ggui.Rect
+	probeUntil(t, p, name, func() bool {
+		p.Frame()
+		n, ok := p.Semantics().Find(role, name)
+		at = n.Rect
+		return ok
+	})
+	p.Click(at.Center())
+	p.Frame()
+}
+
+func TestWhisperIsDeletedFromTheList(t *testing.T) {
+	m, _ := dictationProbe(t)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "whisper-server"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	path, err := speech.ModelPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(f.Truncate(speech.ModelSize), f.Close()); err != nil { // sparse: it takes no space
+		t.Fatal(err)
+	}
+	p := engineSettings(t, m)
+	click(t, p, ggui.RoleButton, "Speech engine")
+	click(t, p, ggui.RoleButton, "Delete Whisper")
+	if !speech.HasModel() {
+		t.Fatal("deleted without asking")
+	}
+	click(t, p, ggui.RoleButton, "Delete")
+	if speech.HasModel() {
+		t.Error("Whisper is still here")
+	}
+	click(t, p, ggui.RoleButton, "Speech engine")
+	probeUntil(t, p, "the download again", func() bool {
 		p.Frame()
 		_, ok := p.Semantics().Find(ggui.RoleButton, "Download Whisper")
 		return ok

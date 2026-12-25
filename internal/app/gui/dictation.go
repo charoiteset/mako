@@ -57,6 +57,8 @@ type dictationState struct {
 	view *ggui.StateValue[dictationView]
 	// whisper is how getting Whisper goes.
 	whisper *ggui.StateValue[whisperView]
+	// engines is whether the settings' list of engines is open.
+	engines *ggui.StateValue[bool]
 	run     *dictationRun
 	// held is the run that lasts while fn is held, nil without one.
 	held *dictationRun

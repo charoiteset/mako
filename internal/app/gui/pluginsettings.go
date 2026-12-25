@@ -167,12 +167,13 @@ func pluginCard(m *model, p *protocol.PluginInfo) ggui.Widget {
 			rows = append(rows, pluginScopedSettingsSection(m, id, p.GetSettings()))
 		} else {
 			for _, s := range p.GetSettings() {
+				if id == dictationPlugin && s.GetKey() == engineSetting && speech.Supported {
+					rows = append(rows, engineRow(m, s))
+					continue
+				}
 				rows = append(rows, pluginSettingRow(m, id, s, ""))
 			}
 		}
-	}
-	if id == dictationPlugin && speech.Supported {
-		rows = append(rows, whisperRow(m))
 	}
 	rows = append(rows, pluginDiagnosticsRow(p))
 	return card(rows...)

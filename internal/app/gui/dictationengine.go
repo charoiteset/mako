@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/speech"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -109,6 +111,7 @@ type whisperView struct {
 	Getting bool
 	Bytes   int64  // of the model, 0 while its program is installed
 	Problem string // why it did not work
+	Deleted bool   // it was here, and the user deleted it
 }
 
 func (d *dictationState) gettingWhisper() *ggui.StateValue[whisperView] {
@@ -116,6 +119,14 @@ func (d *dictationState) gettingWhisper() *ggui.StateValue[whisperView] {
 		d.whisper = ggui.State(whisperView{})
 	}
 	return d.whisper
+}
+
+// choosingEngine is whether the settings' list of engines is open.
+func (d *dictationState) choosingEngine() *ggui.StateValue[bool] {
+	if d.engines == nil {
+		d.engines = ggui.State(false)
+	}
+	return d.engines
 }
 
 // getWhisper downloads Whisper, once at a time.
@@ -155,16 +166,85 @@ func whisperStatus(v whisperView) (text string, download bool) {
 	return Tf("Whisper is a download of %s. It runs on this computer.", gigabytes(speech.ModelSize)), true
 }
 
-// whisperRow has the dictation plugin's settings download Whisper.
-func whisperRow(m *model) ggui.Widget {
-	return ggui.View(m.dictation.gettingWhisper(), func(v whisperView) ggui.Widget {
-		text, download := whisperStatus(v)
-		var control ggui.Widget = widget.EmptyBox()
-		if download {
-			control = ui.Button(T("Download"), func(ggui.UI) { m.getWhisper() }).Outline().Name(T("Download Whisper"))
-		}
-		return row(T("Whisper Large V3 Turbo"), text, control)
+// deleteWhisper asks before it frees Whisper's space. The system's own engine
+// takes over where Whisper was the one chosen.
+func (m *model) deleteWhisper(choose func(string)) {
+	m.askConfirm(confirmation{
+		Title:  T("Delete Whisper?"),
+		Body:   Tf("This frees %s. You can download it again.", gigabytes(speech.ModelSize)),
+		Action: T("Delete"),
+		Run: func() {
+			var after whisperView
+			if err := speech.DeleteWhisper(); err != nil {
+				after.Problem = Tf("Could not delete Whisper: %s", err)
+			} else {
+				after.Deleted = true
+				if m.dictationEngine() == engineWhisper {
+					choose(string(engineBuiltIn))
+				}
+			}
+			signal.Set(m.dictation.gettingWhisper(), after)
+		},
 	})
+}
+
+// engineRow is the setting that chooses the engine. Its list also downloads
+// Whisper and deletes it, which no Select has room for.
+func engineRow(m *model, s *protocol.PluginSetting) ggui.Widget {
+	open := m.dictation.choosingEngine()
+	choose := func(engine string) {
+		m.actOnPlugin(&protocol.PluginAction{PluginId: dictationPlugin, Op: protocol.PluginSet, Key: engineSetting, Value: engine})
+	}
+	return ggui.View(m.dictation.gettingWhisper(), func(v whisperView) ggui.Widget {
+		hint := s.GetDescription()
+		if v.Getting || v.Problem != "" {
+			status, _ := whisperStatus(v)
+			hint += "\n" + status
+		}
+		var options []ggui.Widget
+		for _, option := range s.GetOptions() {
+			options = append(options, engineOption(m, v, option, option == s.GetValue(), choose))
+		}
+		face := widget.Row(widget.Expanded(widget.Text(s.GetValue()).NoWrap()), icon("chevron-down").Size(16).Color(skin.Muted)).Align(widget.AlignCenter)
+		pop := ui.PopoverWith(face, widget.Column(options...).Stretch()).
+			Key(open).Width(200).Pad(4).Align(widget.PopupEnd).Name(s.GetLabel()).
+			BindOpen(signal.Bind(signal.Getter(open), signal.Setter(open)))
+		pop.Trigger().Pad(4, 8, 4, 10) // as high as a Select
+		return row(s.GetLabel(), hint, widget.Box(pop).Width(200))
+	})
+}
+
+func engineOption(m *model, v whisperView, option string, chosen bool, choose func(string)) ggui.Widget {
+	whisper := dictationEngine(option) == engineWhisper
+	here := whisper && hasWhisper()
+	name := option
+	parts := []ggui.Widget{widget.Expanded(widget.Text(option).NoWrap())}
+	switch {
+	case whisper && v.Getting:
+		parts = append(parts, muted(widget.Text(fmt.Sprintf("%d%%", v.Bytes*100/speech.ModelSize)).Size(12).NoWrap()))
+	case whisper && !here:
+		name = T("Download Whisper")
+		parts = append(parts, muted(widget.Text(gigabytes(speech.ModelSize)).Size(12).NoWrap()), icon("download").Size(14).Color(skin.Muted))
+	}
+	if chosen {
+		parts = append(parts, icon("check").Size(14))
+	}
+	pick := ui.ButtonWith(widget.Row(parts...).Gap(6).Align(widget.AlignCenter), func(turn ggui.UI) {
+		turn.Set(m.dictation.choosingEngine(), false)
+		if !chosen {
+			choose(option)
+		}
+		if whisper && !hasWhisper() {
+			m.getWhisper()
+		}
+	}).Ghost().Pad(6, 8).Radius(6).Name(name)
+	if !here || v.Getting {
+		return pick
+	}
+	return widget.Row(widget.Expanded(pick), iconButton("trash-2", T("Delete Whisper"), func() {
+		signal.Set(m.dictation.choosingEngine(), false)
+		m.deleteWhisper(choose)
+	})).Align(widget.AlignCenter)
 }
 
 // groqKey is the user's key, which the daemon gives to nobody but the plugin:
