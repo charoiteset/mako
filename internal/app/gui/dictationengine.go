@@ -148,17 +148,39 @@ func (m *model) getWhisper() {
 	}
 	signal.Set(state, whisperView{Getting: true})
 	post := m.post
+	stopped, stop := context.WithCancel(context.Background())
+	m.dictation.stopWhisper = stop
 	offUI(m, 2*time.Hour, func(ctx context.Context) (struct{}, error) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(stopped, cancel)()
 		return struct{}{}, speech.GetWhisper(ctx, func(n int64) {
 			post(func() { signal.Set(state, whisperView{Getting: true, Bytes: n}) })
 		})
 	}, func(_ struct{}, err error) {
 		var done whisperView
-		if err != nil {
+		switch {
+		case err != nil && stopped.Err() != nil:
+			m.leaveWhisper()
+		case err != nil:
 			done.Problem = Tf("Could not download Whisper: %s", err)
 		}
+		stop()
+		m.dictation.stopWhisper = nil
 		signal.Set(state, done)
 	})
+}
+
+func (m *model) chooseEngine(engine string) {
+	m.actOnPlugin(&protocol.PluginAction{PluginId: dictationPlugin, Op: protocol.PluginSet, Key: engineSetting, Value: engine})
+}
+
+// leaveWhisper has the system's own engine take over where Whisper, which is
+// not here, was the one chosen.
+func (m *model) leaveWhisper() {
+	if m.dictationEngine() == engineWhisper {
+		m.chooseEngine(string(engineBuiltIn))
+	}
 }
 
 // whisperStatus is what the user is told of Whisper, and whether they can
@@ -177,9 +199,8 @@ func whisperStatus(v whisperView) (text string, download bool) {
 	return Tf("Whisper is a download of %s. It runs on this computer.", gigabytes(speech.ModelSize)), true
 }
 
-// deleteWhisper asks before it frees Whisper's space. The system's own engine
-// takes over where Whisper was the one chosen.
-func (m *model) deleteWhisper(choose func(string)) {
+// deleteWhisper asks before it frees Whisper's space.
+func (m *model) deleteWhisper() {
 	m.askConfirm(confirmation{
 		Title:  T("Delete Whisper?"),
 		Body:   Tf("This frees %s. You can download it again.", gigabytes(speech.ModelSize)),
@@ -190,9 +211,7 @@ func (m *model) deleteWhisper(choose func(string)) {
 				after.Problem = Tf("Could not delete Whisper: %s", err)
 			} else {
 				after.Deleted = true
-				if m.dictationEngine() == engineWhisper {
-					choose(string(engineBuiltIn))
-				}
+				m.leaveWhisper()
 			}
 			signal.Set(m.dictation.gettingWhisper(), after)
 		},
@@ -203,9 +222,6 @@ func (m *model) deleteWhisper(choose func(string)) {
 // Whisper and deletes it, which no Select has room for.
 func engineRow(m *model, s *protocol.PluginSetting) ggui.Widget {
 	open := m.dictation.choosingEngine()
-	choose := func(engine string) {
-		m.actOnPlugin(&protocol.PluginAction{PluginId: dictationPlugin, Op: protocol.PluginSet, Key: engineSetting, Value: engine})
-	}
 	return ggui.View(m.dictation.gettingWhisper(), func(v whisperView) ggui.Widget {
 		hint := s.GetDescription()
 		if v.Getting || v.Problem != "" {
@@ -214,7 +230,7 @@ func engineRow(m *model, s *protocol.PluginSetting) ggui.Widget {
 		}
 		var options []ggui.Widget
 		for _, option := range s.GetOptions() {
-			options = append(options, engineOption(m, v, option, option == s.GetValue(), choose))
+			options = append(options, engineOption(m, v, option, option == s.GetValue()))
 		}
 		face := widget.Row(widget.Expanded(widget.Text(s.GetValue()).NoWrap()), icon("chevron-down").Size(16).Color(skin.Muted)).Align(widget.AlignCenter)
 		pop := ui.PopoverWith(face, widget.Column(options...).Stretch()).
@@ -225,7 +241,7 @@ func engineRow(m *model, s *protocol.PluginSetting) ggui.Widget {
 	})
 }
 
-func engineOption(m *model, v whisperView, option string, chosen bool, choose func(string)) ggui.Widget {
+func engineOption(m *model, v whisperView, option string, chosen bool) ggui.Widget {
 	whisper := dictationEngine(option) == engineWhisper
 	here := whisper && hasWhisper()
 	name := option
@@ -243,19 +259,29 @@ func engineOption(m *model, v whisperView, option string, chosen bool, choose fu
 	pick := ui.ButtonWith(widget.Row(parts...).Gap(6).Align(widget.AlignCenter), func(turn ggui.UI) {
 		turn.Set(m.dictation.choosingEngine(), false)
 		if !chosen {
-			choose(option)
+			m.chooseEngine(option)
 		}
 		if whisper && !hasWhisper() {
 			m.getWhisper()
 		}
 	}).Ghost().Pad(6, 8).Radius(6).Name(name)
-	if !here || v.Getting {
+	var act ggui.Widget
+	switch {
+	case whisper && v.Getting && v.Bytes > 0: // not before: that would cut Homebrew off halfway
+		act = iconButton("x", T("Stop downloading"), func() {
+			if stop := m.dictation.stopWhisper; stop != nil {
+				stop()
+			}
+		})
+	case here && !v.Getting:
+		act = iconButton("trash-2", T("Delete Whisper"), func() {
+			signal.Set(m.dictation.choosingEngine(), false)
+			m.deleteWhisper()
+		})
+	default:
 		return pick
 	}
-	return widget.Row(widget.Expanded(pick), iconButton("trash-2", T("Delete Whisper"), func() {
-		signal.Set(m.dictation.choosingEngine(), false)
-		m.deleteWhisper(choose)
-	})).Align(widget.AlignCenter)
+	return widget.Row(widget.Expanded(pick), act).Align(widget.AlignCenter)
 }
 
 // autoModel is the setting's name for leaving the model to speech.Rewrite.

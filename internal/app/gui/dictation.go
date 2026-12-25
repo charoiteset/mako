@@ -57,6 +57,8 @@ type dictationState struct {
 	view *ggui.StateValue[dictationView]
 	// whisper is how getting Whisper goes.
 	whisper *ggui.StateValue[whisperView]
+	// stopWhisper cuts its download off, nil while there is none.
+	stopWhisper context.CancelFunc
 	// engines is whether the settings' list of engines is open.
 	engines *ggui.StateValue[bool]
 	run     *dictationRun

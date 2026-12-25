@@ -85,7 +85,8 @@ func download(ctx context.Context, url, sum, path string, progress func(int64)) 
 	return os.Rename(part.Name(), path)
 }
 
-// counter reports the bytes written to it, every few megabytes.
+// counter reports the bytes written to it, the first and then every few
+// megabytes.
 type counter struct {
 	n, told int64
 	report  func(int64)
@@ -93,7 +94,7 @@ type counter struct {
 
 func (c *counter) Write(p []byte) (int, error) {
 	c.n += int64(len(p))
-	if c.n-c.told >= 8<<20 {
+	if c.told == 0 || c.n-c.told >= 8<<20 {
 		c.told = c.n
 		c.report(c.n)
 	}

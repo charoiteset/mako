@@ -1083,6 +1083,7 @@ var catalogKo = gguii18n.Catalog{
 		"Whisper is downloaded, and runs on this computer.":      "Whisper를 내려받았으며 이 컴퓨터에서 실행됩니다.",
 		"Whisper is a download of %s. It runs on this computer.": "Whisper는 %s를 내려받아야 하며 이 컴퓨터에서 실행됩니다.",
 		"Download Whisper":                                       "Whisper 내려받기",
+		"Stop downloading":                                       "내려받기 중지",
 		"Delete Whisper":                                         "Whisper 삭제",
 		"Delete Whisper?":                                        "Whisper를 삭제할까요?",
 		"This frees %s. You can download it again.":              "%s를 비웁니다. 나중에 다시 내려받을 수 있습니다.",

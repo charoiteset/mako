@@ -1,7 +1,10 @@
 package gui
 
 import (
+	"context"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -227,6 +230,57 @@ func TestWhisperIsDeletedFromTheList(t *testing.T) {
 		return ok
 	})
 }
+
+// The model's download is answered by a server of the test's own, which sends
+// a little and then waits, as a slow one does.
+func TestADownloadIsStoppedByItsIcon(t *testing.T) {
+	m, _ := dictationProbe(t)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "whisper-server"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	was := http.DefaultClient.Transport
+	t.Cleanup(func() { http.DefaultClient.Transport = was })
+	asked := make(chan struct{}, 2)
+	http.DefaultClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		asked <- struct{}{}
+		body, w := io.Pipe()
+		context.AfterFunc(r.Context(), func() { w.CloseWithError(r.Context().Err()) })
+		go func() { _, _ = w.Write(make([]byte, 1000)) }()
+		return &http.Response{StatusCode: http.StatusOK, Body: body, Request: r}, nil
+	})
+	p := engineSettings(t, m)
+	m.post = p.Post
+	path, err := speech.ModelPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // stopped, it can be started again
+		click(t, p, ggui.RoleButton, "Speech engine")
+		click(t, p, ggui.RoleButton, "Download Whisper")
+		<-asked
+		click(t, p, ggui.RoleButton, "Speech engine")
+		click(t, p, ggui.RoleButton, "Stop downloading")
+		probeUntil(t, p, "the download offered again", func() bool {
+			p.Frame()
+			_, ok := p.Semantics().Find(ggui.RoleButton, "Download Whisper")
+			return ok
+		})
+		if v := signal.Peek(m.dictation.gettingWhisper()); v != (whisperView{}) {
+			t.Errorf("after stopping: %+v", v)
+		}
+		if left, _ := os.ReadDir(filepath.Dir(path)); len(left) != 0 {
+			t.Errorf("left behind: %v", left)
+		}
+		signal.Set(m.dictation.choosingEngine(), false)
+		p.Frame()
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestANoticeLeadsToTheEngines(t *testing.T) {
 	m, p := dictationProbe(t)
