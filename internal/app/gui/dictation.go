@@ -445,12 +445,12 @@ func (m *model) redictates(id string) bool {
 // instructions say.
 func (m *model) rewriteDictation(run *dictationRun, instructions, said string) {
 	m.showDictation(dictationView{Session: run.id, Phase: dictationRewriting})
-	agents := m.cfg.Agents
+	agents, model := m.cfg.Agents, m.dictationModel()
 	offUI(m, 45*time.Second, func(ctx context.Context) (string, error) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		defer context.AfterFunc(run.ctx, cancel)()
-		return speech.Rewrite(ctx, agents, instructions, said)
+		return speech.Rewrite(ctx, agents, model, instructions, said)
 	}, func(written string, err error) {
 		switch {
 		case m.dictation.run != run:

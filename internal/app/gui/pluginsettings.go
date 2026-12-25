@@ -171,6 +171,10 @@ func pluginCard(m *model, p *protocol.PluginInfo) ggui.Widget {
 					rows = append(rows, engineRow(m, s))
 					continue
 				}
+				if id == dictationPlugin && s.GetKey() == modelSetting {
+					rows = append(rows, modelRow(m, s))
+					continue
+				}
 				rows = append(rows, pluginSettingRow(m, id, s, ""))
 			}
 		}

@@ -4,11 +4,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/speech"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -34,6 +36,66 @@ func TestTheSettingChoosesTheEngine(t *testing.T) {
 		chooseEngine(m, set, false)
 		if got := m.dictationEngine(); got != want {
 			t.Errorf("%q chose %q, want %q", set, got, want)
+		}
+	}
+}
+
+func TestTheSettingChoosesTheRewritersModel(t *testing.T) {
+	m, _ := dictationProbe(t)
+	dir := t.TempDir()
+	for _, name := range []string{"claude", "codex"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\ncat >/dev/null\necho \""+name+" $*\"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, name := range []string{"claude", "codex"} { // as the user's sessions may be
+		a := m.cfg.Agents[name]
+		a.Permission = agentspec.PermissionYOLO
+		m.cfg.Agents[name] = a
+	}
+	for set, want := range map[string][]string{
+		"":                       {"claude ", "--model sonnet"},
+		"Haiku":                  {"claude ", "--model sonnet"},
+		"gone/some-model":        {"claude ", "--model sonnet"},
+		"claude/claude-opus-5-6": {"claude ", "--model claude-opus-5-6"},
+		"codex/gpt-6-sol":        {"codex ", "gpt-6-sol", "-s read-only", "--disable shell_tool"},
+	} {
+		signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: dictationPlugin, Settings: []*protocol.PluginSetting{{Key: modelSetting, Type: "string", Value: set}}}})
+		asked, err := speech.Rewrite(t.Context(), m.cfg.Agents, m.dictationModel(), "Tidy it.", "um hi")
+		if err != nil {
+			t.Errorf("%q: %v", set, err)
+		}
+		for _, part := range want {
+			if !strings.Contains(asked, part) {
+				t.Errorf("%q asked %q, want %q in it", set, asked, part)
+			}
+		}
+		if strings.Contains(asked, "dangerously") {
+			t.Errorf("%q asked with approvals off: %q", set, asked)
+		}
+	}
+}
+
+func TestTheModelsOfEveryAgentAreListed(t *testing.T) {
+	m, _ := dictationProbe(t)
+	signal.Set(m.sessions.Agents, []string{"claude", "codex", "shell"})
+	signal.Set(m.settings.AgentCatalogs, map[string][]*protocol.AgentModel{
+		"claude": {{Id: "claude-opus-5-6", Name: "Opus 5.6"}},
+		"codex":  {{Id: "gpt-6-sol", Name: "GPT-6-Sol"}},
+	})
+	for value, shown := range map[string]string{
+		"": autoModel, "claude/claude-opus-5-6": "Opus 5.6", "codex/gpt-6-sol": "GPT-6-Sol", "codex/unlisted": "unlisted",
+	} {
+		signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: dictationPlugin, State: protocol.PluginRunning, Settings: []*protocol.PluginSetting{
+			{Key: modelSetting, Type: "string", Label: "Model", Value: value},
+		}}})
+		p := ggui.ProbeBuilder(func() ggui.Widget { return pluginSettings(m) }, ggui.Sz(800, 900))
+		t.Cleanup(p.Close)
+		p.Frame()
+		field, ok := p.Semantics().Find(ggui.RoleCombobox, "Model")
+		if !ok || field.Value != shown {
+			t.Errorf("%q is shown as %q (found: %v), want %q", value, field.Value, ok, shown)
 		}
 	}
 }

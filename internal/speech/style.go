@@ -57,11 +57,34 @@ Always:
 	return b.String()
 }
 
-// Rewrite has text rewritten as instructions say, with a quick model of an agent installed
-// here, on its own login. The agent runs with no tools, in an empty folder,
-// so words that sound like a command cannot carry one out.
-func Rewrite(ctx context.Context, agents map[string]agentspec.Agent, instructions, text string) (string, error) {
-	launch, driver, err := rewriter(agents)
+// A Model is one of an agent's, to rewrite with. The zero Model leaves it to
+// Rewrite.
+type Model struct{ Agent, ID string }
+
+// String is m as a setting keeps it, which ParseModel reads.
+func (m Model) String() string {
+	if m == (Model{}) {
+		return ""
+	}
+	return m.Agent + "/" + m.ID
+}
+
+// ParseModel reads what String wrote, the zero Model from anything else.
+func ParseModel(s string) Model {
+	name, id, ok := strings.Cut(s, "/")
+	if !ok || name == "" || id == "" {
+		return Model{}
+	}
+	return Model{Agent: name, ID: id}
+}
+
+// Rewrite has text rewritten as instructions say by model, or by a quick one
+// where none is named or its agent is gone. The agent is one installed here,
+// on its own login. It runs in an empty folder with its tools off, as far as
+// it can turn them off, so words that sound like a command cannot carry one
+// out.
+func Rewrite(ctx context.Context, agents map[string]agentspec.Agent, model Model, instructions, text string) (string, error) {
+	launch, driver, name, err := rewriter(agents, model)
 	if err != nil {
 		return "", err
 	}
@@ -71,10 +94,13 @@ func Rewrite(ctx context.Context, agents map[string]agentspec.Agent, instruction
 	}
 	defer os.RemoveAll(dir)
 	prep, err := driver.PrepareOneShot(&launch.Launch, agent.OneShotRequest{
-		Prompt: rewritePrompt(instructions, text), Format: "text", NoTools: true,
+		Prompt: rewritePrompt(instructions, text), Format: "text", NoTools: withoutTools(name),
 	}, dir, dir)
 	if err != nil {
 		return "", err
+	}
+	if name == "codex" {
+		launch.Command = codexWithoutTools(launch.Command)
 	}
 	if prep.Cleanup != nil {
 		defer prep.Cleanup()
@@ -107,40 +133,76 @@ func Rewrite(ctx context.Context, agents map[string]agentspec.Agent, instruction
 	return out, nil
 }
 
-// rewriter is the first agent installed here that can run without tools.
-func rewriter(agents map[string]agentspec.Agent) (agentspec.Launch, agent.OneShot, error) {
-	for _, entry := range registry.All() {
-		name := entry.Info().Name
-		noTools, ok := registry.As[agent.NoToolsOneShot](name)
-		if !ok || !noTools.SupportsNoToolsOneShot() {
-			continue
-		}
-		opts := agentspec.ResolveOptions{}
-		if fast, ok := registry.As[agent.FastOneShotModel](name); ok {
-			opts.Model = fast.FastOneShotModel()
-		}
-		if name == "claude" {
-			// Haiku now and then answers in another language or turns a
-			// correction around. Sonnet did not, and takes as long.
-			opts.Model = "sonnet"
-		}
-		launch, err := agentspec.ResolveWith(name, "", nil, nil, opts, agents)
-		if err != nil || launch.IsACP() || launch.Sandbox != "" || len(launch.Command) == 0 {
-			continue
-		}
-		native, ok := registry.Native(name, launch.Command[0])
-		if !ok {
-			continue
-		}
-		driver, ok := native.Driver.(agent.OneShot)
-		if !ok {
-			continue
-		}
-		if _, err := agent.Find(launch.Command[0]); err == nil {
-			return launch, driver, nil
+// rewriter is the agent model names, else the first installed here that can
+// run without tools, and its name.
+func rewriter(agents map[string]agentspec.Agent, model Model) (agentspec.Launch, agent.OneShot, string, error) {
+	if model != (Model{}) {
+		if launch, driver, ok := oneShot(agents, model); ok {
+			return launch, driver, model.Agent, nil
 		}
 	}
-	return agentspec.Launch{}, nil, errors.New("no installed agent can rewrite text")
+	for _, entry := range registry.All() {
+		quick := Model{Agent: entry.Info().Name}
+		if !withoutTools(quick.Agent) {
+			continue
+		}
+		if fast, ok := registry.As[agent.FastOneShotModel](quick.Agent); ok {
+			quick.ID = fast.FastOneShotModel()
+		}
+		if quick.Agent == "claude" {
+			// Haiku now and then answers in another language or turns a
+			// correction around. Sonnet did not, and takes as long.
+			quick.ID = "sonnet"
+		}
+		if launch, driver, ok := oneShot(agents, quick); ok {
+			return launch, driver, quick.Agent, nil
+		}
+	}
+	return agentspec.Launch{}, nil, "", errors.New("no installed agent can rewrite text")
+}
+
+func withoutTools(name string) bool {
+	driver, ok := registry.As[agent.NoToolsOneShot](name)
+	return ok && driver.SupportsNoToolsOneShot()
+}
+
+// oneShot is how model's agent answers a single prompt, false where it is not
+// installed here or cannot. It approves nothing by itself, whatever its
+// sessions may do.
+func oneShot(agents map[string]agentspec.Agent, model Model) (agentspec.Launch, agent.OneShot, bool) {
+	yolo := false
+	opts := agentspec.ResolveOptions{Model: model.ID, Yolo: &yolo}
+	if model.Agent == "codex" {
+		opts.Effort = "low" // GPT thinks for long otherwise
+	}
+	launch, err := agentspec.ResolveWith(model.Agent, "", nil, nil, opts, agents)
+	if err != nil || launch.IsACP() || launch.Sandbox != "" || len(launch.Command) == 0 {
+		return agentspec.Launch{}, nil, false
+	}
+	native, ok := registry.Native(model.Agent, launch.Command[0])
+	if !ok {
+		return agentspec.Launch{}, nil, false
+	}
+	driver, ok := native.Driver.(agent.OneShot)
+	if !ok {
+		return agentspec.Launch{}, nil, false
+	}
+	if _, err := agent.Find(launch.Command[0]); err != nil {
+		return agentspec.Launch{}, nil, false
+	}
+	return launch, driver, true
+}
+
+// codexWithoutTools turns off what Codex can turn off, for a prepared exec
+// that reads its prompt from "-", its last argument. It has no one switch for
+// all of its tools, so its sandbox is read-only too.
+func codexWithoutTools(command []string) []string {
+	last := len(command) - 1
+	off := []string{"--ignore-user-config", "--ignore-rules", "-s", "read-only", "--web-search", "disabled", "--no-read-memories", "--no-subagents"}
+	for _, tool := range []string{"shell_tool", "unified_exec", "apps", "hooks", "plugins", "image_generation", "browser_use", "computer_use", "view_image"} {
+		off = append(off, "--disable", tool)
+	}
+	return slices.Concat(command[:last], off, command[last:])
 }
 
 func firstLine(s string) string {

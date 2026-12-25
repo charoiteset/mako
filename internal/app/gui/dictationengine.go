@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,9 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/speech"
@@ -31,6 +35,7 @@ const (
 // The dictation plugin's settings, and its command that gives Groq's key.
 const (
 	engineSetting  = "engine"
+	modelSetting   = "model"
 	groqKeySetting = "groq_key"
 	groqKeyCommand = "groq-key"
 )
@@ -56,6 +61,12 @@ func (m *model) dictationEngine() dictationEngine {
 		return e
 	}
 	return engineBuiltIn
+}
+
+// dictationModel is the model the user chose to rewrite with, the zero one
+// until they do.
+func (m *model) dictationModel() speech.Model {
+	return speech.ParseModel(m.dictationSetting(modelSetting).GetValue())
 }
 
 // lacks is what the user is told e cannot start without, false when it has
@@ -245,6 +256,53 @@ func engineOption(m *model, v whisperView, option string, chosen bool, choose fu
 		signal.Set(m.dictation.choosingEngine(), false)
 		m.deleteWhisper(choose)
 	})).Align(widget.AlignCenter)
+}
+
+// autoModel is the setting's name for leaving the model to speech.Rewrite.
+const autoModel = "Auto (Sonnet)"
+
+// modelRow is the setting that chooses the model, from all that the agents
+// here have: a plugin's manifest could only list those known when it was
+// written.
+func modelRow(m *model, s *protocol.PluginSetting) ggui.Widget {
+	return ggui.Reactive(func() ggui.Widget {
+		names := []string{autoModel}
+		values := map[string]string{autoModel: ""}
+		chosen := s.GetValue()
+		shown := autoModel
+		catalogs := signal.Get(m.settings.AgentCatalogs)
+		targets := nodeOneShotTargets(signal.Get(m.sessions.Conn), signal.Get(m.sessions.Nodes), "", signal.Get(m.sessions.Agents), false)
+		for _, target := range targets {
+			name, profile := agentspec.SplitTarget(target)
+			if profile != "" {
+				continue
+			}
+			if _, ok := registry.As[agent.OneShot](name); !ok {
+				continue
+			}
+			m.ensureAgentCatalog(name)
+			for _, known := range catalogs[name] {
+				value := speech.Model{Agent: name, ID: known.GetId()}.String()
+				label := cmp.Or(known.GetName(), known.GetId())
+				if _, taken := values[label]; taken {
+					label += " (" + name + ")"
+				}
+				names, values[label] = append(names, label), value
+				if value == chosen {
+					shown = label
+				}
+			}
+		}
+		if model := speech.ParseModel(chosen); shown == autoModel && model != (speech.Model{}) {
+			shown = model.ID // not listed, or not yet
+			names, values[shown] = append(names, shown), chosen
+		}
+		pick := ui.Combobox(ggui.Bind(func(ggui.Read) string { return shown }, func(_ ggui.UI, name string) {
+			shown = name
+			m.actOnPlugin(&protocol.PluginAction{PluginId: dictationPlugin, Op: protocol.PluginSet, Key: modelSetting, Value: values[name]})
+		})).Options(names).Name(s.GetLabel())
+		return row(s.GetLabel(), s.GetDescription(), widget.Box(pick).Width(200))
+	})
 }
 
 // groqKey is the user's key, which the daemon gives to nobody but the plugin:
