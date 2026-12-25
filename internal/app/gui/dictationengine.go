@@ -253,7 +253,7 @@ func engineOption(m *model, v whisperView, option string, chosen bool) ggui.Widg
 		name = T("Download Whisper")
 		parts = append(parts, muted(widget.Text(gigabytes(speech.ModelSize)).Size(12).NoWrap()), icon("download").Size(14).Color(skin.Muted))
 	}
-	if chosen {
+	if chosen && !(whisper && v.Getting) { // its percentage stands there
 		parts = append(parts, icon("check").Size(14))
 	}
 	pick := ui.ButtonWith(widget.Row(parts...).Gap(6).Align(widget.AlignCenter), func(turn ggui.UI) {
