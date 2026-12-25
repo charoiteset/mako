@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,8 +29,7 @@ type dictationPhase uint8
 
 const (
 	dictationIdle dictationPhase = iota
-	dictationNoModel
-	dictationDownloading
+	dictationNoWhisper
 	dictationStarting
 	dictationListening
 	dictationTranscribing
@@ -48,14 +48,16 @@ type dictationView struct {
 	Session string
 	Phase   dictationPhase
 	Seconds int
-	Bytes   int64
 	Note    string
+	Setup   bool // Note is of something the plugin's settings can change
 }
 
 // dictationState is on the UI goroutine only. The zero value is idle.
 type dictationState struct {
 	view *ggui.StateValue[dictationView]
-	run  *dictationRun
+	// whisper is how getting Whisper goes.
+	whisper *ggui.StateValue[whisperView]
+	run     *dictationRun
 	// held is the run that lasts while fn is held, nil without one.
 	held *dictationRun
 	// voice is the motion of the line that shows it.
@@ -124,8 +126,10 @@ type dictationRun struct {
 	cancel context.CancelFunc
 	dir    string
 	rec    *speech.Recording
-	engine *speech.Engine
+	engine speech.Engine
+	spare  speech.Engine // hears what engine could not, nil without one
 	files  []string
+	note   string // what the user is told when it ends well
 	// spoken gives the language once told, "" if it was not; done says the
 	// talking is over.
 	spoken chan string
@@ -218,19 +222,21 @@ func (m *model) dictate(id string) {
 		if view.Session == id {
 			m.finishDictation(m.dictation.run)
 		}
-	case view.Phase == dictationDownloading || view.Phase.busy():
-	case !speech.HasEngine():
-		m.showDictation(dictationView{Session: id, Note: T("Dictation needs whisper.cpp. Install it with: brew install whisper-cpp")})
-	case !speech.HasModel():
-		m.showDictation(dictationView{Session: id, Phase: dictationNoModel})
+	case view.Phase.busy():
 	default:
-		m.startDictation(id)
+		engine := m.dictationEngine()
+		if lacks, ok := engine.lacks(m); ok {
+			lacks.Session = id
+			m.showDictation(lacks)
+			return
+		}
+		m.startDictation(id, engine)
 	}
 }
 
 func (m *model) showDictation(v dictationView) { signal.Set(m.dictation.shown(), v) }
 
-func (m *model) startDictation(id string) {
+func (m *model) startDictation(id string, engine dictationEngine) {
 	dir, err := os.MkdirTemp("", "mako-dictation-*")
 	if err != nil {
 		m.showDictation(dictationView{Session: id, Note: err.Error()})
@@ -263,7 +269,8 @@ func (m *model) startDictation(id string) {
 		}
 		run.rec = rec
 		if err == nil {
-			run.engine, err = speech.StartEngine()
+			run.engine, err = engine.start(m)
+			run.spare = engine.spare()
 		}
 		if err != nil {
 			m.endDictation(run, err.Error())
@@ -284,7 +291,7 @@ const languageAfter = 3 * time.Second
 
 // tellLanguage tells the language while the user still talks, unless they
 // are done sooner.
-func (r *dictationRun) tellLanguage(talking context.Context, engine *speech.Engine) {
+func (r *dictationRun) tellLanguage(talking context.Context, engine speech.Engine) {
 	select {
 	case <-talking.Done():
 		r.spoken <- ""
@@ -318,14 +325,15 @@ func (m *model) countDictation(run *dictationRun, since time.Time) {
 	})
 }
 
-// endDictation gives up run's hold on the microphone, saying note if any.
+// endDictation gives up run's hold on the microphone, saying note, or run's
+// own, if any.
 func (m *model) endDictation(run *dictationRun, note string) {
 	if m.dictation.run != run {
 		return
 	}
 	m.dictation.run = nil
 	go run.close()()
-	m.showDictation(dictationView{Session: run.id, Note: note})
+	m.showDictation(dictationView{Session: run.id, Note: cmp.Or(note, run.note)})
 }
 
 func (m *model) cancelDictation() {
@@ -347,18 +355,28 @@ func (m *model) finishDictation(run *dictationRun) {
 	run.done()
 	signal.Update(m.dictation.shown(), func(v dictationView) dictationView { v.Phase = dictationTranscribing; return v })
 	names := dictationNames(run.box.root.Path, run.files, run.box.talk())
-	engine := run.engine
-	offUI(m, 5*time.Minute, func(ctx context.Context) (string, error) {
+	engine, spare := run.engine, run.spare
+	type heard struct{ said, note string }
+	offUI(m, 5*time.Minute, func(ctx context.Context) (heard, error) {
 		defer engine.Close() // a rewrite does not need its memory
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		defer context.AfterFunc(run.ctx, cancel)()
 		silent, err := speech.Silent(run.wav())
 		if err != nil || silent {
-			return "", err
+			return heard{}, err
 		}
-		return engine.Transcribe(ctx, run.wav(), <-run.spoken, clipNames(names, maxHeardNames))
-	}, func(said string, err error) {
+		language, names := <-run.spoken, clipNames(names, maxHeardNames)
+		said, err := engine.Transcribe(ctx, run.wav(), language, names)
+		if err != nil && spare != nil && ctx.Err() == nil {
+			if again, spareErr := spare.Transcribe(ctx, run.wav(), language, names); spareErr == nil {
+				return heard{again, Tf("Groq did not answer, so the built-in engine wrote this: %s", err)}, nil
+			}
+		}
+		return heard{said: said}, err
+	}, func(h heard, err error) {
+		said := h.said
+		run.note = h.note
 		p := signal.Peek(m.Prefs) // the style may be chosen while talking
 		instructions, noPrompt := dictationInstructions(p, dictationStyle(p))
 		switch {
@@ -458,22 +476,6 @@ func (m *model) unrewritten(id, draft string) (string, bool) {
 		return "", false
 	}
 	return replaceLast(draft, last.written, last.said)
-}
-
-func (m *model) downloadSpeechModel(id string) {
-	m.showDictation(dictationView{Session: id, Phase: dictationDownloading})
-	post := m.post
-	offUI(m, 2*time.Hour, func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, speech.DownloadModel(ctx, func(n int64) {
-			post(func() { m.showDictation(dictationView{Session: id, Phase: dictationDownloading, Bytes: n}) })
-		})
-	}, func(_ struct{}, err error) {
-		note := T("Dictation is ready.")
-		if err != nil {
-			note = Tf("Could not download the speech model: %s", err)
-		}
-		m.showDictation(dictationView{Session: id, Note: note})
-	})
 }
 
 // maxHeardNames is how many bytes of names Whisper is given, which reads

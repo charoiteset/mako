@@ -218,14 +218,18 @@ func dictationNotice(m *model, id string) ggui.Widget {
 			return ui.ButtonWith(widget.Text(label).Size(12).NoWrap(), func(ggui.UI) { fn() }).Ghost().Pad(2, 6).Radius(6).Name(label)
 		}
 		dismiss := button(T("Dismiss"), func() { m.showDictation(dictationView{}) })
+		choose := button(T("Choose another"), m.showDictationSettings)
 		var text string
 		var actions []ggui.Widget
 		switch {
-		case view.Phase == dictationNoModel:
-			text = Tf("Dictation needs a speech model, a download of %s. It runs on this Mac.", gigabytes(speech.ModelSize))
-			actions = []ggui.Widget{button(T("Download"), func() { m.downloadSpeechModel(id) }), dismiss}
-		case view.Phase == dictationDownloading:
-			text = Tf("Downloading the speech model… %s of %s", gigabytes(view.Bytes), gigabytes(speech.ModelSize))
+		case view.Phase == dictationNoWhisper:
+			var download bool
+			if text, download = whisperStatus(signal.Get(m.dictation.gettingWhisper())); download {
+				actions = []ggui.Widget{button(T("Download"), m.getWhisper), choose}
+			}
+			actions = append(actions, dismiss)
+		case view.Setup:
+			text, actions = view.Note, []ggui.Widget{button(T("Settings"), m.showDictationSettings), dismiss}
 		case view.Note != "":
 			text, actions = view.Note, []ggui.Widget{dismiss}
 		default:

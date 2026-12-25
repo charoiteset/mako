@@ -1,6 +1,6 @@
-// Package speech turns what is said into text on this machine: it records
-// the microphone, transcribes with whisper.cpp, and can put the words into
-// another style with an installed agent.
+// Package speech turns what is said into text: it records this machine's
+// microphone, transcribes with the engine the user chose, and can put the
+// words into another style with an installed agent.
 package speech
 
 import (
@@ -27,24 +27,37 @@ import (
 // ErrNoEngine says whisper.cpp is not installed.
 var ErrNoEngine = errors.New("whisper.cpp is not installed")
 
-// An Engine is a whisper.cpp server with the model loaded. One is started as
-// recording begins, so the model loads while the user talks, and is closed
-// once the words are back: it holds about 2 GB.
-type Engine struct {
+// An Engine transcribes. One is had as recording begins, and closed once the
+// words are back.
+type Engine interface {
+	// Transcribe is what is said in the WAV file at path. names are words it
+	// is likely to hold, such as the project's files, which are then heard as
+	// such. language is Language's, or "" to have it told from the whole
+	// recording.
+	Transcribe(ctx context.Context, path, language string, names []string) (string, error)
+	// Language is the language spoken in the recording under way at path, ""
+	// when that is not known yet, or is no help to Transcribe.
+	Language(ctx context.Context, path string) (string, error)
+	Close()
+}
+
+// whisper is a whisper.cpp server with the model loaded. It is started early,
+// so the model loads while the user talks, and holds about 2 GB until closed.
+type whisper struct {
 	url    string
 	cmd    *exec.Cmd
 	exited chan struct{}
 }
 
-// HasEngine reports whether whisper.cpp is installed.
-func HasEngine() bool {
-	_, err := safeexec.FindBinary("whisper-server")
+// HasWhisper reports whether whisper.cpp is installed.
+func HasWhisper() bool {
+	_, err := findWhisper()
 	return err == nil
 }
 
-// StartEngine starts whisper.cpp, and does not wait for the model to load.
-func StartEngine() (*Engine, error) {
-	program, err := safeexec.FindBinary("whisper-server")
+// StartWhisper starts whisper.cpp, and does not wait for the model to load.
+func StartWhisper() (Engine, error) {
+	program, err := findWhisper()
 	if err != nil {
 		return nil, ErrNoEngine
 	}
@@ -61,7 +74,7 @@ func StartEngine() (*Engine, error) {
 	if err := safeexec.Start(cmd); err != nil {
 		return nil, err
 	}
-	e := &Engine{url: "http://127.0.0.1:" + strconv.Itoa(port), cmd: cmd, exited: make(chan struct{})}
+	e := &whisper{url: "http://127.0.0.1:" + strconv.Itoa(port), cmd: cmd, exited: make(chan struct{})}
 	go func() {
 		_ = cmd.Wait() // killed by Close, or its exit is reported by ready
 		close(e.exited)
@@ -79,12 +92,12 @@ func freePort() (int, error) {
 }
 
 // Close stops the engine and frees the model.
-func (e *Engine) Close() {
+func (e *whisper) Close() {
 	_ = e.cmd.Process.Kill() // it may have exited already
 	<-e.exited
 }
 
-func (e *Engine) ready(ctx context.Context) error {
+func (e *whisper) ready(ctx context.Context) error {
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.url+"/health", nil)
 		if err != nil {
@@ -106,26 +119,22 @@ func (e *Engine) ready(ctx context.Context) error {
 	}
 }
 
-// Transcribe is what is said in the WAV file at path. names are words it is
-// likely to hold, such as the project's files, which are then heard as such.
-// language is Language's, or "" to have it told from the whole recording.
-func (e *Engine) Transcribe(ctx context.Context, path, language string, names []string) (string, error) {
+func (e *whisper) Transcribe(ctx context.Context, path, language string, names []string) (string, error) {
 	wav, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
 	fields := map[string]string{"response_format": "json", "language": cmp.Or(language, "auto")}
 	if len(names) > 0 {
-		fields["prompt"] = "Glossary: " + strings.Join(names, ", ") + "."
+		fields["prompt"] = glossary(names)
 	}
 	out, err := e.infer(ctx, wav, fields)
 	return tidy(out.Text), err
 }
 
-// Language is the language spoken in the recording under way at path, "" when
-// too little is said to tell. Whisper takes as long to tell it as to
+// Language is "" while too little is said to tell. Whisper takes as long to tell it as to
 // transcribe, so it is asked while the user still talks.
-func (e *Engine) Language(ctx context.Context, path string) (string, error) {
+func (e *whisper) Language(ctx context.Context, path string) (string, error) {
 	wav, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
@@ -146,45 +155,57 @@ type inference struct {
 	Language string `json:"language"`
 }
 
-func (e *Engine) infer(ctx context.Context, wav []byte, fields map[string]string) (out inference, err error) {
+func (e *whisper) infer(ctx context.Context, wav []byte, fields map[string]string) (out inference, err error) {
 	if err := e.ready(ctx); err != nil {
 		return out, err
 	}
+	status, data, err := post(ctx, e.url+"/inference", "", wav, fields)
+	if err != nil {
+		return out, err
+	}
+	if err := json.Unmarshal(data, &out); err != nil || status != http.StatusOK || out.Error != "" {
+		return out, fmt.Errorf("whisper.cpp: %d: %s", status, firstLine(string(data)))
+	}
+	return out, nil
+}
+
+// glossary is the prompt that has Whisper hear names as they are written.
+func glossary(names []string) string { return "Glossary: " + strings.Join(names, ", ") + "." }
+
+// post sends wav to url as a form with fields, and key when there is one.
+func post(ctx context.Context, url, key string, wav []byte, fields map[string]string) (status int, answer []byte, err error) {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	part, err := form.CreateFormFile("file", "speech.wav")
 	if err != nil {
-		return out, err
+		return 0, nil, err
 	}
 	if _, err := part.Write(wav); err != nil {
-		return out, err
+		return 0, nil, err
 	}
 	for k, v := range fields {
 		if err := form.WriteField(k, v); err != nil {
-			return out, err
+			return 0, nil, err
 		}
 	}
 	if err := form.Close(); err != nil {
-		return out, err
+		return 0, nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.url+"/inference", &body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, &body)
 	if err != nil {
-		return out, err
+		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", form.FormDataContentType())
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return out, err
+		return 0, nil, err
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-	if err != nil {
-		return out, err
-	}
-	if err := json.Unmarshal(data, &out); err != nil || res.StatusCode != http.StatusOK || out.Error != "" {
-		return out, fmt.Errorf("whisper.cpp: %s: %s", res.Status, firstLine(string(data)))
-	}
-	return out, nil
+	answer, err = io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	return res.StatusCode, answer, err
 }
 
 var lineBreak = regexp.MustCompile(`\s*\n\s*`)

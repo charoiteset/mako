@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
 	"github.com/ironpark/mako/internal/plugin/pack"
+	"github.com/ironpark/mako/internal/speech"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -169,6 +170,9 @@ func pluginCard(m *model, p *protocol.PluginInfo) ggui.Widget {
 				rows = append(rows, pluginSettingRow(m, id, s, ""))
 			}
 		}
+	}
+	if id == dictationPlugin && speech.Supported {
+		rows = append(rows, whisperRow(m))
 	}
 	rows = append(rows, pluginDiagnosticsRow(p))
 	return card(rows...)

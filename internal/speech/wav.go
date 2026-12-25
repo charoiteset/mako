@@ -86,16 +86,21 @@ func soFar(wav []byte) []byte {
 		return nil
 	}
 	var out bytes.Buffer
+	writeWAVHeader(&out, uint32(len(pcm)))
+	out.Write(pcm)
+	return out.Bytes()
+}
+
+// writeWAVHeader writes what goes before size bytes of sound.
+func writeWAVHeader(out *bytes.Buffer, size uint32) {
+	field := func(v any) { _ = binary.Write(out, binary.LittleEndian, v) } // a Buffer takes any
 	out.WriteString("RIFF")
-	field := func(v any) { _ = binary.Write(&out, binary.LittleEndian, v) } // a Buffer takes any
-	field(uint32(36 + len(pcm)))
+	field(36 + size)
 	out.WriteString("WAVEfmt ")
 	field(uint32(16))
 	field([]uint16{1, 1}) // PCM, one channel
 	field([]uint32{sampleRate, sampleRate * 2})
 	field([]uint16{2, 16})
 	out.WriteString("data")
-	field(uint32(len(pcm)))
-	out.Write(pcm)
-	return out.Bytes()
+	field(size)
 }

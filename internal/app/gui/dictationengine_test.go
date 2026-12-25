@@ -1,0 +1,126 @@
+package gui
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/ironpark/ggui"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/speech"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// chooseEngine has the dictation plugin's settings name engine.
+func chooseEngine(m *model, engine dictationEngine, groqKey bool) {
+	signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: dictationPlugin, State: protocol.PluginRunning, Settings: []*protocol.PluginSetting{
+		{Key: engineSetting, Type: "select", Value: string(engine)},
+		{Key: groqKeySetting, Type: "secret", Set: groqKey},
+	}}})
+}
+
+func TestTheSettingChoosesTheEngine(t *testing.T) {
+	m := newModel(config.Default(), "")
+	if got := m.dictationEngine(); got != engineBuiltIn {
+		t.Errorf("without the plugin's settings: %q", got)
+	}
+	for set, want := range map[dictationEngine]dictationEngine{
+		engineWhisper: engineWhisper, engineBuiltIn: engineBuiltIn, engineGroq: engineGroq, "gone": engineBuiltIn, "": engineBuiltIn,
+	} {
+		chooseEngine(m, set, false)
+		if got := m.dictationEngine(); got != want {
+			t.Errorf("%q chose %q, want %q", set, got, want)
+		}
+	}
+}
+
+func TestWhatEachEngineLacks(t *testing.T) {
+	m, _ := dictationProbe(t)
+	dir, err := config.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lacks, ok := engineBuiltIn.lacks(m); !ok || !lacks.Setup {
+		t.Errorf("the built-in engine without its program: %+v, %v", lacks, ok)
+	}
+	engine := filepath.Join(dir, "plugins", dictationPlugin, "engine")
+	if err := os.MkdirAll(engine, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, program := range []string{"apple-speech", "windows-speech.ps1"} {
+		if err := os.WriteFile(filepath.Join(engine, program), nil, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if speech.BuiltIn(engine) != nil {
+		if lacks, ok := engineBuiltIn.lacks(m); ok {
+			t.Errorf("the built-in engine with its program lacks %+v", lacks)
+		}
+		if engineGroq.spare() == nil {
+			t.Error("the built-in engine does not stand in for Groq")
+		}
+	}
+	if engineWhisper.spare() != nil || engineBuiltIn.spare() != nil {
+		t.Error("an engine on this machine has a spare")
+	}
+	if lacks, ok := engineWhisper.lacks(m); !ok || lacks.Phase != dictationNoWhisper {
+		t.Errorf("Whisper without its model: %+v, %v", lacks, ok)
+	}
+
+	chooseEngine(m, engineGroq, false)
+	if lacks, ok := engineGroq.lacks(m); !ok || !lacks.Setup {
+		t.Errorf("Groq without a key: %+v, %v", lacks, ok)
+	}
+	chooseEngine(m, engineGroq, true)
+	if lacks, ok := engineGroq.lacks(m); ok {
+		t.Errorf("Groq with a key lacks %+v", lacks)
+	}
+}
+
+func TestWhisperIsOfferedUntilItIsHere(t *testing.T) {
+	m, _ := dictationProbe(t) // a home of its own, without Whisper
+	if _, download := whisperStatus(whisperView{}); !download {
+		t.Error("no download of what is not here")
+	}
+	if _, download := whisperStatus(whisperView{Getting: true}); download {
+		t.Error("a second download beside the first")
+	}
+	if text, download := whisperStatus(whisperView{Problem: "no internet"}); text != "no internet" || !download {
+		t.Errorf("after a failure: %q, %v", text, download)
+	}
+	p := ggui.ProbeBuilder(func() ggui.Widget { return pluginSettings(m) }, ggui.Sz(800, 900))
+	defer p.Close()
+	probeUntil(t, p, "the settings' download", func() bool {
+		p.Frame()
+		_, ok := p.Semantics().Find(ggui.RoleButton, "Download Whisper")
+		return ok
+	})
+}
+
+func TestANoticeLeadsToTheEngines(t *testing.T) {
+	m, p := dictationProbe(t)
+	chooseEngine(m, engineGroq, false)
+	m.dictate("s")
+	var at ggui.Rect
+	probeUntil(t, p, "the way to the settings", func() bool {
+		p.Frame()
+		b, ok := p.Semantics().Find(ggui.RoleButton, "Settings")
+		at = b.Rect
+		return ok
+	})
+	p.Click(at.Center())
+	p.Frame()
+	if !m.settings.showingSection(pluginsSection.id) || signal.Peek(m.settings.Target).Title != dictationPlugin {
+		t.Errorf("shows %q, %+v", signal.Peek(m.settings.Section), signal.Peek(m.settings.Target))
+	}
+
+	m.showDictation(dictationView{Session: "s", Phase: dictationNoWhisper})
+	probeUntil(t, p, "another engine beside the download", func() bool {
+		p.Frame()
+		_, download := p.Semantics().Find(ggui.RoleButton, "Download")
+		_, other := p.Semantics().Find(ggui.RoleButton, "Choose another")
+		return download && other
+	})
+}
