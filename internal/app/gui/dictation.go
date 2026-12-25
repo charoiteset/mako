@@ -62,7 +62,8 @@ type dictationState struct {
 	held *dictationRun
 	// voice is the motion of the line that shows it.
 	voice voiceMotion
-	// rewritten is the last dictation a style changed, to be put back.
+	// rewritten is the last dictation, to be put back as it was said or
+	// written again. Its said and written are the same as spoken.
 	rewritten rewrittenDictation
 	// signing is the box, by its session or tab, that asks for the user's
 	// signature.
@@ -377,8 +378,6 @@ func (m *model) finishDictation(run *dictationRun) {
 	}, func(h heard, err error) {
 		said := h.said
 		run.note = h.note
-		p := signal.Peek(m.Prefs) // the style may be chosen while talking
-		instructions, noPrompt := dictationInstructions(p, dictationStyle(p))
 		switch {
 		case m.dictation.run != run:
 		case err != nil:
@@ -387,17 +386,57 @@ func (m *model) finishDictation(run *dictationRun) {
 			m.endDictation(run, T("No speech was heard."))
 		default:
 			m.fadeDraft(run, func(draft string) (string, bool) { return withDictated(draft, said), true }, func() {
-				switch {
-				case noPrompt != nil:
-					m.endDictation(run, Tf("Could not rewrite it, so this is what you said: %s", noPrompt))
-				case instructions != "":
-					m.rewriteDictation(run, instructions, said)
-				default:
-					m.endDictation(run, "")
-				}
+				m.styleDictation(run, said)
 			})
 		}
 	})
+}
+
+// styleDictation puts the style chosen by now on what was said, which the
+// draft holds.
+func (m *model) styleDictation(run *dictationRun, said string) {
+	m.dictation.rewritten = rewrittenDictation{session: run.id, said: said, written: said}
+	p := signal.Peek(m.Prefs)
+	instructions, err := dictationInstructions(p, dictationStyle(p))
+	switch {
+	case err != nil:
+		m.endDictation(run, Tf("Could not rewrite it, so this is what you said: %s", err))
+	case instructions != "":
+		m.rewriteDictation(run, instructions, said)
+	default:
+		m.endDictation(run, "")
+	}
+}
+
+// redictate writes the last dictation again in the style chosen, from what
+// was said and not from what another style made of it. Without one in box
+// id's draft it does nothing.
+func (m *model) redictate(id string) {
+	if !m.redictates(id) {
+		return
+	}
+	box, said := m.dictationBox(id), m.dictation.rewritten.said
+	ctx, cancel := context.WithCancel(context.Background())
+	run := &dictationRun{id: id, box: box, ctx: ctx, cancel: cancel}
+	m.dictation.run = run
+	draft := signal.Peek(box.draft)
+	if before, _ := m.asSaid(id, draft); before == draft {
+		m.styleDictation(run, said)
+		return
+	}
+	m.fadeDraft(run, func(draft string) (string, bool) { return m.asSaid(id, draft) }, func() {
+		m.styleDictation(run, said)
+	})
+}
+
+// redictates reports whether box id has a dictation to write again.
+func (m *model) redictates(id string) bool {
+	if signal.Peek(m.dictation.shown()).Phase.busy() || m.dictation.rewritten.session != id {
+		return false
+	}
+	box := m.dictationBox(id)
+	_, ok := m.asSaid(id, signal.Peek(box.draft))
+	return ok && box.open()
 }
 
 // rewriteDictation has what was said, in the draft by now, rewritten as
@@ -475,6 +514,17 @@ func (m *model) unrewritten(id, draft string) (string, bool) {
 	if last.session != id || last.said == last.written {
 		return "", false
 	}
+	return replaceLast(draft, last.written, last.said)
+}
+
+// asSaid is box id's draft with the last dictation as it was said, for a
+// style to be put on it, false when there is none to write again.
+func (m *model) asSaid(id, draft string) (string, bool) {
+	last := m.dictation.rewritten
+	if last.session != id || last.said == "" || draft == "" {
+		return "", false
+	}
+	// Words edited since are left alone: they may be another message.
 	return replaceLast(draft, last.written, last.said)
 }
 

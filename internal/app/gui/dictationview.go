@@ -90,11 +90,16 @@ func dictationStyleMenu(m *model, id string) ggui.Widget {
 	})
 }
 
-// dictationStyles are the entries that choose a style. The user's own is
-// written where it is chosen, so it has one entry and not two.
+// dictationStyles are the entries that choose a style, for the dictation
+// still in box id's draft too, or write that again in the same one. The
+// user's own is written where it is chosen, so it has one entry and not two.
 func (m *model) dictationStyles(id string) []ui.MenuEntry {
 	current := dictationStyle(signal.Peek(m.Prefs))
 	var items []ui.MenuEntry
+	if current != speech.AsSpoken && m.redictates(id) {
+		items = append(items, ui.MenuItem(T("Write it again"), func(ggui.UI) { m.redictate(id) }).
+			Leading(icon("refresh-cw").Size(14)), ui.MenuSeparator())
+	}
 	for _, s := range speech.Styles {
 		if s == speech.Signature {
 			items = append(items, ui.MenuSeparator(),
@@ -102,8 +107,10 @@ func (m *model) dictationStyles(id string) []ui.MenuEntry {
 					Leading(icon("sliders-horizontal").Size(14)).Checked(s == current))
 			continue
 		}
-		items = append(items, ui.MenuItem(T(dictationStyleLabels[s]), func(ggui.UI) { m.setDictationStyle(s) }).
-			Checked(s == current))
+		items = append(items, ui.MenuItem(T(dictationStyleLabels[s]), func(ggui.UI) {
+			m.setDictationStyle(s)
+			m.redictate(id)
+		}).Checked(s == current))
 	}
 	return items
 }
@@ -131,6 +138,7 @@ func signatureDialog(m *model, id string) ggui.Widget {
 				return p
 			})
 			turn.Set(open, false)
+			m.redictate(id)
 		}
 		example, _ := dictationInstructions(prefs{}, speech.Signature) // what an empty one does
 		return widget.Column(

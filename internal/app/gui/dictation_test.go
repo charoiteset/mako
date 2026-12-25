@@ -332,3 +332,82 @@ func TestDictationBelongsToItsPlugin(t *testing.T) {
 		t.Error("a missing prompt goes unsaid")
 	}
 }
+
+// withRewriter has words rewritten by a program that answers with the style
+// it was asked for and the words, and returns those it has answered.
+func withRewriter(t *testing.T) (asked func() []string) {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "asked")
+	script := `#!/bin/sh
+prompt="$* $(cat)"
+style=$(printf %s "$prompt" | sed -n 's/.*Write it as \([a-z]*\)\..*/\1/p' | head -1)
+words=$(printf %s "$prompt" | sed -n '/^<dictation>$/{n;p;}' | head -1)
+echo "[$style] $words" | tee -a "` + log + `"
+`
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() []string {
+		b, _ := os.ReadFile(log)
+		return strings.Fields(strings.ReplaceAll(string(b), " ", "_"))
+	}
+}
+
+func TestTheLastDictationIsWrittenAgain(t *testing.T) {
+	m, p := dictationProbe(t)
+	choose := func(name string) {
+		t.Helper()
+		var mic ggui.Point
+		probeUntil(t, p, "the microphone", func() bool {
+			p.Frame()
+			n, ok := p.Semantics().Find(ggui.RoleButton, "Dictate")
+			mic = n.Rect.Center()
+			return ok
+		})
+		p.ClickButton(mic, ggui.MouseButtonRight)
+		p.Frame()
+		item, ok := p.Semantics().Find(ggui.RoleMenuItem, name)
+		if !ok {
+			t.Fatalf("no %q on a right click:\n%s", name, p.Semantics())
+		}
+		p.Click(item.Rect.Center())
+		p.Frame()
+	}
+	asked := withRewriter(t)
+	m.dictation.rewritten = rewrittenDictation{session: "s", said: "um add a button", written: "Add a button."}
+	m.setComposerDraft("s", "First. Add a button.")
+	for _, tc := range [][2]string{
+		{"Debug", "First. [debug] um add a button"},
+		{"Write it again", "First. [debug] um add a button"},
+		{"Engineering", "First. [engineering] um add a button"},
+		{"As spoken", "First. um add a button"},
+		{"Debug", "First. [debug] um add a button"},
+	} {
+		before := len(asked())
+		choose(tc[0])
+		probeUntil(t, p, tc[0], func() bool { p.Frame(); return m.dictation.run == nil })
+		if got := m.composerDraft("s"); got != tc[1] {
+			t.Errorf("%s made the draft %q, want %q (%q)", tc[0], got, tc[1], signal.Peek(m.dictation.shown()).Note)
+		}
+		if rewrote := len(asked()) > before; rewrote != (tc[0] != "As spoken") {
+			t.Errorf("%s: asked a model = %v", tc[0], rewrote)
+		}
+	}
+
+	choose("Signature")
+	probeUntil(t, p, "the signature saved", func() bool {
+		p.Frame()
+		if n, ok := p.Semantics().Find(ggui.RoleButton, "Save"); ok {
+			p.Click(n.Rect.Center())
+		}
+		return m.composerDraft("s") == "First. [signature] um add a button" && m.dictation.run == nil
+	})
+
+	m.setComposerDraft("s", "") // as sending it does
+	choose("Engineering")
+	if m.dictation.run != nil || m.composerDraft("s") != "" {
+		t.Error("a dictation already sent was written again")
+	}
+}

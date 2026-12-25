@@ -1069,6 +1069,7 @@ var catalogKo = gguii18n.Catalog{
 		"Dictation style":                          "받아쓰기 문체",
 		"Rewriting… Press to keep what you said":   "문체 바꾸는 중… 누르면 말한 그대로 둡니다",
 		"Put back what I said":                     "말한 그대로 되돌리기",
+		"Write it again":                           "다시 쓰기",
 		"Mako may not use the microphone. Allow it in System Settings ▸ Privacy & Security ▸ Microphone.": "Mako가 마이크를 사용할 수 없습니다. 시스템 설정 ▸ 개인정보 보호 및 보안 ▸ 마이크에서 허용하세요.",
 		"Could not transcribe: %s":                                            "글로 옮기지 못했습니다: %s",
 		"No speech was heard.":                                                "들린 말이 없습니다.",
