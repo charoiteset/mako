@@ -152,6 +152,7 @@ type model struct {
 	sessions        *sessionViewState            // UI-goroutine-only mesh/node/session/attach/unread/launch state; see session_view_state.go
 	prefsWriter     *fileWriter                  // writes gui.json
 	mic             micSlots                     // where Dictation's microphone goes
+	highlight       *fileWriter                  // tells Definition what is selected in a chat
 	persist         *persister                   // writes config.json and themes; see editConfig
 	titleCache      *titleCache                  // titles.json; see titlecache.go
 	// Devices are the mesh's devices, and those the daemon borrows;
@@ -261,6 +262,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		sessions:      newSessionViewState(cfg),
 		prefsWriter:   &fileWriter{what: "settings"},
 		mic:           micSlots{at: map[string]*micPlace{}, writer: &fileWriter{what: "the microphone's place"}},
+		highlight:     &fileWriter{what: "what is selected in a chat"},
 		titleCache:    loadTitleCache(time.Now()),
 		hl:            newHighlighter(),
 		appearance:    ggui.State(windowAppearance{theme: skin.Theme(skin.Dark), scale: 1}),
@@ -1060,6 +1062,7 @@ func (m *model) shutdown() {
 	m.ws.writer.wait()
 	m.prefsWriter.wait()
 	m.mic.writer.wait()
+	m.highlight.wait()
 	m.persist.wait()
 	m.sessions.waitChatSideHistories()
 	m.titleCache.flush(time.Now())
