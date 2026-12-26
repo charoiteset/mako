@@ -354,6 +354,6 @@ func (m *model) groqKey(ctx context.Context) (string, error) {
 
 func (m *model) showDictationSettings() {
 	m.showDictation(dictationView{})
-	m.openSettings(pluginsSection.id)
-	m.settings.show(pluginsSection.id, dictationPlugin)
+	m.openSettings(pluginsSection)
+	m.settings.show(pluginsSection, dictationPlugin)
 }

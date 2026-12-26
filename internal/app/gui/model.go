@@ -1061,7 +1061,6 @@ func (m *model) shutdown() {
 	}
 	m.ws.writer.wait()
 	m.prefsWriter.wait()
-	m.mic.writer.wait()
 	m.highlight.wait()
 	m.persist.wait()
 	m.sessions.waitChatSideHistories()

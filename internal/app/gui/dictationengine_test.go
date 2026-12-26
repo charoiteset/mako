@@ -94,7 +94,7 @@ func TestTheModelsOfEveryAgentAreListed(t *testing.T) {
 		signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: dictationPlugin, State: protocol.PluginRunning, Settings: []*protocol.PluginSetting{
 			{Key: modelSetting, Type: "string", Label: "Model", Value: value},
 		}}})
-		p := ggui.ProbeBuilder(func() ggui.Widget { return pluginSettings(m) }, ggui.Sz(800, 900))
+		p := ggui.ProbeBuilder(func() ggui.Widget { return installedAddons(m) }, ggui.Sz(800, 900))
 		t.Cleanup(p.Close)
 		p.Frame()
 		field, ok := p.Semantics().Find(ggui.RoleCombobox, "Model")
@@ -174,7 +174,7 @@ func engineSettings(t *testing.T, m *model) *ggui.Probe {
 	signal.Set(m.plugins.List, []*protocol.PluginInfo{{Id: dictationPlugin, State: protocol.PluginRunning, Settings: []*protocol.PluginSetting{
 		{Key: engineSetting, Type: "select", Label: "Speech engine", Value: string(engineWhisper), Options: []string{"Built in", "Whisper", "Groq"}},
 	}}})
-	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Stack(pluginSettings(m), confirmDialog(m)) }, ggui.Sz(800, 900))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Stack(installedAddons(m), confirmDialog(m)) }, ggui.Sz(800, 900))
 	t.Cleanup(p.Close)
 	return p
 }
@@ -295,7 +295,7 @@ func TestANoticeLeadsToTheEngines(t *testing.T) {
 	})
 	p.Click(at.Center())
 	p.Frame()
-	if !m.settings.showingSection(pluginsSection.id) || signal.Peek(m.settings.Target).Title != dictationPlugin {
+	if !m.settings.showingSection(pluginsSection) || signal.Peek(m.settings.Target).Title != dictationPlugin {
 		t.Errorf("shows %q, %+v", signal.Peek(m.settings.Section), signal.Peek(m.settings.Target))
 	}
 
@@ -316,7 +316,7 @@ func TestTheSettingsLineUp(t *testing.T) {
 		{Key: modelSetting, Type: "string", Label: "Model"},
 	}}})
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.WithEnv(skin.Theme(skin.Dark).Apply, pluginSettings(m))
+		return ggui.WithEnv(skin.Theme(skin.Dark).Apply, installedAddons(m))
 	}, ggui.Sz(800, 900))
 	t.Cleanup(p.Close)
 	p.Frame()
