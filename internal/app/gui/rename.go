@@ -318,7 +318,8 @@ type nameAsk struct {
 	Submit                                  func()
 }
 
-// nameDialog asks for a name, submitting it with Enter or the action.
+// nameDialog asks for a name, submitting it with Enter or the action. It
+// opens with the cursor at the end of the name already there.
 func nameDialog(a nameAsk) ggui.Widget {
 	hasErr := ggui.Map(a.Err, func(s string) bool { return s != "" })
 	field := ui.TextField(a.Text).Name(a.Field).OnSubmit(func(string) { a.Submit() })
@@ -336,7 +337,19 @@ func nameDialog(a nameAsk) ggui.Widget {
 			ui.Button(a.Action, signal.Action(a.Submit)),
 		).Gap(8).Justify(widget.JustifyEnd),
 	)
-	return surface.Present(a.Open, ui.Dialog(a.Title, skin.ScrollControls(widget.Column(rows...).Gap(16).Stretch())).Width(420))
+	dialog := ui.Dialog(a.Title, skin.ScrollControls(widget.Column(rows...).Gap(16).Stretch())).Width(420)
+	return ggui.Component(func(b ggui.Build) ggui.Widget {
+		// The field is made before there is a name, and one written to it
+		// later leaves the cursor at the start.
+		b.Effect(func(read ggui.Read) ggui.Cleanup {
+			if read.Get(a.Open) {
+				end := len(signal.Peek(a.Text))
+				field.Input().Select(end, end)
+			}
+			return nil
+		})
+		return surface.Present(a.Open, dialog)
+	})
 }
 
 // sessionMenu gives a session's tab or sidebar row a context menu; a tab's
