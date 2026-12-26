@@ -144,12 +144,18 @@ func TestAgentCodeModeLiveSwitchingAndPrecedence(t *testing.T) {
 	peer := d.projectAgents.peers[parent.ID()]
 	d.projectAgents.mu.Unlock()
 	codeInstr := d.agentInstructions(peer)
-	for _, want := range []string{"search_mako_api", "run_mako_script", "mako.agents.watch", "mako.messages.read", "mako-project", "mako.sleep", "mako.waitFor"} {
+	for _, want := range []string{
+		"search_mako_api", "run_mako_script", "mako.agents.watch", "mako.messages.read",
+		"mako-project", "mako.sleep", "mako.waitFor",
+		"that neither the user nor your parent gave you",
+		"look at names and branches in `mako.agents.list` (including idle and waiting agents)",
+		"call `mako.agents.read` with turns=0 first",
+	} {
 		if !strings.Contains(codeInstr, want) {
 			t.Fatalf("code mode instructions missing %q: %q", want, codeInstr)
 		}
 	}
-	for _, forbid := range []string{"rename_session", "watch_agent", "read_messages"} {
+	for _, forbid := range []string{"rename_session", "watch_agent", "read_messages", "list_agents", "read_agent"} {
 		if strings.Contains(codeInstr, forbid) {
 			t.Fatalf("code mode instructions leaked discrete tool name %q: %q", forbid, codeInstr)
 		}
@@ -187,6 +193,16 @@ func TestAgentCodeModeLiveSwitchingAndPrecedence(t *testing.T) {
 	got = listNames()
 	if len(got) != len(agentMCPToolNames) {
 		t.Fatalf("per-agent tools override = %d tools, want %d", len(got), len(agentMCPToolNames))
+	}
+	toolsInstr := d.agentInstructions(peer)
+	for _, want := range []string{
+		"that neither the user nor your parent gave you",
+		"look at names and branches in list_agents (including idle and waiting agents)",
+		"call read_agent with turns=0 first",
+	} {
+		if !strings.Contains(toolsInstr, want) {
+			t.Fatalf("tools mode instructions missing %q: %q", want, toolsInstr)
+		}
 	}
 
 	// 5. Switch back to global code mode by clearing per-agent override, then verify
