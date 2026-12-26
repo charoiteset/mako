@@ -33,11 +33,11 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionJobDue
+const Revision = RevisionJobLeft
 
-// RevisionJobDue adds JobProgress.due, when an agent's job is expected to be
-// done.
-const RevisionJobDue = 101
+// RevisionJobLeft adds JobProgress.left_ms and worked_ms, how much longer an
+// agent's job is expected to take.
+const RevisionJobLeft = 101
 
 // RevisionPluginIcons adds PluginInfo.icons, the icons a plugin ships.
 const RevisionPluginIcons = 100
