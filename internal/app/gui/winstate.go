@@ -112,6 +112,45 @@ func (m *model) blockShown(name string) bool {
 	return true
 }
 
+// blockShownIn says whether sw (or the main window when sw == nil) currently
+// shows the block. Read in an effect, it tracks panel visibility and active
+// stack tabs.
+func (m *model) blockShownIn(sw *spaceWindowState, name string) bool {
+	if sw == nil {
+		return m.blockShown(name)
+	}
+	if !signal.Get(sw.detailsOpenState()) {
+		return false
+	}
+	if sw.sidebarPage != nil && activeAside(m, sw.sidebarPage) != "" {
+		return false
+	}
+	doc := m.spaceWinDoc(sw.spaceID)
+	path := doc.BlockPath(name)
+	if path == nil {
+		doc = layoutdoc.Default()
+		path = doc.BlockPath(name)
+	}
+	if path == nil {
+		return false
+	}
+	// Only blocks under DetailsNode are hosted in a Space window's details panel.
+	inDetails := false
+	for i, n := range path {
+		if n.ID == layoutdoc.DetailsNode {
+			inDetails = true
+		}
+		if !inDetails {
+			continue
+		}
+		if n.Kind == layoutdoc.KindStack && i+1 < len(path) &&
+			n.Children[layoutdoc.StackIndex(n, signal.Get(sw.stackActiveState(n)))] != path[i+1] {
+			return false
+		}
+	}
+	return inDetails
+}
+
 // revealBlock shows the block wherever the document placed it: the nodes
 // it is in opened, and its stack showing it.
 func (m *model) revealBlock(name string) {

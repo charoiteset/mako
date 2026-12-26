@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -53,9 +54,52 @@ type spaceWindowState struct {
 	sidebarWidth *ggui.StateValue[float64]
 	sidebarSplit *ggui.StateValue[float64]
 	sidebarMenu  *ggui.StateValue[float64]
+	detailsOpen  *ggui.StateValue[bool]
+	detailsWidth *ggui.StateValue[float64]
+	stackActive  map[string]*ggui.StateValue[string]
+	filePreview  *ggui.StateValue[filePreview]
 	win          *ggui.Window
 	toaster      *toaster // notices over this window, such as a file trusted
 	lastPage     string   // the sidebarPage open last, "" for none yet
+}
+
+func (sw *spaceWindowState) detailsOpenState() *ggui.StateValue[bool] {
+	if sw.detailsOpen == nil {
+		sw.detailsOpen = ggui.State(true)
+	}
+	return sw.detailsOpen
+}
+
+func (sw *spaceWindowState) detailsWidthState() *ggui.StateValue[float64] {
+	if sw.detailsWidth == nil {
+		sw.detailsWidth = ggui.State(float64(detailsWidth))
+	}
+	return sw.detailsWidth
+}
+
+func (sw *spaceWindowState) filePreviewState() *ggui.StateValue[filePreview] {
+	if sw.filePreview == nil {
+		sw.filePreview = ggui.State(filePreview{})
+	}
+	return sw.filePreview
+}
+
+func (sw *spaceWindowState) stackActiveState(n *layoutdoc.Node) *ggui.StateValue[string] {
+	if sw.stackActive == nil {
+		sw.stackActive = map[string]*ggui.StateValue[string]{}
+	}
+	if st, ok := sw.stackActive[n.ID]; ok {
+		return st
+	}
+	def := ""
+	if n.Active >= 0 && n.Active < len(n.Children) {
+		def = n.Children[n.Active].Block
+	} else if len(n.Children) > 0 {
+		def = n.Children[0].Block
+	}
+	st := ggui.State(def)
+	sw.stackActive[n.ID] = st
+	return st
 }
 
 // paneWindow is a detached pane's OS window and the notices shown over it.
@@ -99,6 +143,30 @@ func (m *model) focusedWindow() string {
 		return owner
 	}
 	return m.focusedOwner()
+}
+
+// activeWindowOwner returns the dialog/overlay owner key of the window
+// currently handling a UI event (via ggui.LookupHost), falling back to
+// m.focusedWindow() when no event window is active.
+func (m *model) activeWindowOwner() string {
+	if h, ok := ggui.LookupHost(); ok {
+		if win, ok := h.(*ggui.Window); ok && win != nil {
+			if win == m.window {
+				return ""
+			}
+			for ref, pw := range m.layout.paneWindows {
+				if pw != nil && pw.win == win {
+					return paneWindowOwner(ref)
+				}
+			}
+			for id, sw := range m.layout.spaceWindows {
+				if sw != nil && sw.win == win {
+					return id
+				}
+			}
+		}
+	}
+	return m.focusedWindow()
 }
 
 // ownerOpen reports whether the window owner names is open: the main
@@ -183,7 +251,7 @@ func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowSt
 
 	primaryIDs := slices.Clone(windowShortcuts[:])
 	if isSpaceWindow {
-		primaryIDs = append(primaryIDs, "new_session", "toggle_sidebar", "open_inbox")
+		primaryIDs = append(primaryIDs, "new_session", "toggle_sidebar", "toggle_details", "open_inbox", "search_project")
 		primaryIDs = append(primaryIDs, agentSlotActions...)
 	}
 
@@ -202,6 +270,9 @@ func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowSt
 		switch actionID {
 		case "close_tab":
 			return func() {
+				if m.closeViewerFor(owner) {
+					return
+				}
 				if key, id := tab(); id != "" {
 					m.closeTabByShortcut(owner, sw, key, id)
 				}
@@ -287,6 +358,10 @@ func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowSt
 		switch actionID {
 		case "toggle_sidebar":
 			return func() { signal.Toggle(sw.sidebarOpen) }
+		case "toggle_details":
+			return func() { signal.Toggle(sw.detailsOpenState()) }
+		case "search_project":
+			return func() { m.openSearchIn(sw.spaceID) }
 		case "open_inbox":
 			return func() {
 				if signal.Peek(sw.sidebarPage) == sidebarPageInbox {
@@ -974,6 +1049,9 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 			} else if m.closeFindIn(owner) {
 				return
 			}
+			if m.closeViewerFor(owner) {
+				return
+			}
 			if g := m.peekLayoutForKey(ref.Key).group(ref.GroupID); g != nil && isSessionTab(g.Active) && m.chatOn(g.Active) {
 				m.handleSideQuestionEscape(g.Active)
 			}
@@ -1003,10 +1081,27 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 func (m *model) returnPane(ref paneRef) {
 	delete(m.layout.paneOwners, ref)
 	// What was asked in the pane's window goes with it.
-	m.overlays.closeRenameIn(paneWindowOwner(ref))
-	if signal.Peek(m.overlays.Confirmation).Owner == paneWindowOwner(ref) {
+	owner := paneWindowOwner(ref)
+	m.closeViewerFor(owner)
+	m.closeRewindIn(owner)
+	m.overlays.closeGoalIn(owner)
+	m.overlays.closeRenameIn(owner)
+	if signal.Peek(m.overlays.Confirmation).Owner == owner {
 		signal.Set(m.overlays.Confirmation, confirmation{})
 	}
+	if signal.Peek(m.overlays.SwitchAgent.WindowID) == owner {
+		signal.Set(m.overlays.SwitchAgent.Open, false)
+		signal.Set(m.overlays.SwitchAgent.WindowID, "")
+	}
+	if signal.Peek(m.overlays.Branch.WindowID) == owner {
+		signal.Set(m.overlays.Branch.Open, false)
+		signal.Set(m.overlays.Branch.WindowID, "")
+	}
+	if signal.Peek(m.overlays.PromoteWorktree.WindowID) == owner {
+		signal.Set(m.overlays.PromoteWorktree.Open, false)
+		signal.Set(m.overlays.PromoteWorktree.WindowID, "")
+	}
+	m.repoTrustClosed(owner)
 	if !m.layout.isPaneDetached(ref) {
 		return
 	}
@@ -1119,7 +1214,14 @@ func detachedPaneWindow(m *model, ref paneRef, dock func()) ggui.Widget {
 		keyCaptureOverlayFor(m, owner),
 		// What is asked in this window, as killing its session, opens here.
 		renameDialogFor(m, owner),
+		goalDialogFor(m, owner),
+		switchAgentDialogIn(m, owner),
+		branchDialogIn(m, owner),
+		promoteWorktreeDialogIn(m, owner),
+		rewindDialogIn(m, owner),
 		confirmDialogFor(m, owner),
+		repoTrustDialogFor(m, owner),
+		imageViewerFor(m, owner),
 	}
 	if pw := m.layout.paneWindow(ref); pw != nil && pw.toaster != nil {
 		layers = append(layers, pw.toaster.Widget())
@@ -1244,6 +1346,10 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 	} else if groups := initTree.groups(); len(groups) > 0 {
 		initFocus = groups[0].ID
 	}
+	dw := float64(detailsWidth)
+	if saved := signal.Peek(m.Prefs).DetailsWidth; saved >= minDetailsWidth && saved <= maxDetailsWidth {
+		dw = saved
+	}
 	sw := &spaceWindowState{
 		spaceID:      spaceID,
 		context:      ggui.State(ctx),
@@ -1254,6 +1360,10 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 		sidebarWidth: ggui.State(float64(sidebarWidth)),
 		sidebarSplit: ggui.State(signal.Peek(m.Prefs).SidebarSplit),
 		sidebarMenu:  ggui.State(signal.Peek(m.Prefs).SidebarMenu),
+		detailsOpen:  ggui.State(signal.Peek(m.chrome.DetailsOpen)),
+		detailsWidth: ggui.State(dw),
+		stackActive:  map[string]*ggui.StateValue[string]{},
+		filePreview:  ggui.State(filePreview{}),
 		toaster:      newToaster(),
 	}
 	m.layout.spaceWindows[spaceID] = sw
@@ -1310,6 +1420,9 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 					return
 				}
 			} else if m.closeFindIn(spaceID) {
+				return
+			}
+			if m.closeViewerFor(spaceID) {
 				return
 			}
 			if id := m.spaceWindowActiveTab(sw); id != "" && isSessionTab(id) && m.chatOn(id) && m.handleSideQuestionEscape(id) {
@@ -1449,6 +1562,12 @@ func (m *model) closeSpaceWindowDialogs(spaceID string) {
 	if spaceID == "" {
 		return
 	}
+	m.closeViewerFor(spaceID)
+	m.closeRewindIn(spaceID)
+	m.overlays.closeGoalIn(spaceID)
+	m.closeFileDialogsIn(spaceID)
+	m.overlays.closeSearchIn(spaceID)
+	m.web.closeSpacePanelTabs(spaceID)
 	m.overlays.closeRenameIn(spaceID)
 	if signal.Peek(m.overlays.Confirmation).Owner == spaceID {
 		signal.Set(m.overlays.Confirmation, confirmation{})
@@ -1656,31 +1775,47 @@ func spaceWindowView(m *model, sw *spaceWindowState) ggui.Widget {
 		}
 		return renderSidebarPageView(m, pg, sw)
 	})
-	right := widget.Column(
+	mainCol := widget.Column(
 		spaceWindowHeader(m, sw),
 		hline(),
 		widget.Expanded(center),
 	).Stretch()
+	details := spaceWindowDetailsPanel(m, sw)
 	layers := []ggui.Widget{
-		widget.Row(left, widget.Expanded(right)).Stretch(),
+		widget.Row(left, widget.Expanded(mainCol), details).Stretch(),
 		diffSearchOverlayIn(m, sw),
 		keyCaptureOverlayFor(m, sw.spaceID),
 		folderPickerDialogFor(m, sw.spaceID),
 		addFolderDialogFor(m, sw.spaceID),
 		sshHostDialogFor(m, sw.spaceID),
 		renameDialogFor(m, sw.spaceID),
+		goalDialogFor(m, sw.spaceID),
 		// Below the confirmation, which picking a race's winner asks in.
 		raceDialogFor(m, sw.spaceID),
 		switchAgentDialogIn(m, sw.spaceID),
 		branchDialogIn(m, sw.spaceID),
 		promoteWorktreeDialogIn(m, sw.spaceID),
+		rewindDialogIn(m, sw.spaceID),
+		fileDialogsFor(m, sw.spaceID),
+		searchDialogFor(m, sw.spaceID),
 		confirmDialogFor(m, sw.spaceID),
 		repoTrustDialogFor(m, sw.spaceID),
+		imageViewerFor(m, sw.spaceID),
 	}
 	if sw.toaster != nil {
 		layers = append(layers, sw.toaster.Widget())
 	}
 	return trackWindowKeyFocus(m, sw.spaceID, ggui.Provide(windowOwnerKey, sw.spaceID, widget.Stack(layers...).Expand()))
+}
+
+func spaceWindowDetailsEdge(sw *spaceWindowState) ggui.Widget {
+	var from, start float64
+	return widget.Pointer(widget.Box(vline()).Width(panelEdgeWidth)).
+		Cursor(ggui.CursorShapeEWResize).
+		OnDown(func(ev ggui.PointerEvent) { from, start = ev.Pos.X, signal.Peek(sw.detailsWidthState()) }).
+		OnDrag(func(ev ggui.PointerEvent) {
+			signal.Set(sw.detailsWidthState(), min(max(start-(ev.Pos.X-from), minDetailsWidth), maxDetailsWidth))
+		})
 }
 
 func spaceWindowSidebarEdge(sw *spaceWindowState) ggui.Widget {
@@ -2029,11 +2164,18 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 		}
 		return widget.Text(m.spaceTitleByIDReactive(sw.spaceID)).Size(13.5).Weight(ggui.WeightMedium).NoWrap()
 	})
+	detailsToggle := ggui.Reactive(func() ggui.Widget {
+		if !hasDetailsPanel(m.spaceWinDoc(sw.spaceID)) {
+			return widget.EmptyBox()
+		}
+		return iconButton("panel-right", T("Toggle details"), func() { signal.Toggle(sw.detailsOpenState()) })
+	})
 	return widget.Box(widget.Row(
 		iconButton("panel-left", T("Toggle sidebar"), func() { signal.Toggle(sw.sidebarOpen) }),
 		widget.Expanded(title),
 		keymapStatusBadgeFor(m, sw.spaceID),
 		raceButtonFor(m, sw.spaceID),
+		detailsToggle,
 	).Gap(8).Align(widget.AlignCenter)).Pad(0, 10, 0, 8).BindHeight(m.headerHeightVal())
 }
 

@@ -260,6 +260,19 @@ func (m *model) watchPageFocus(wt *webTab) {
 	})
 }
 
+func (wm *webManager) closeSpacePanelTabs(spaceID string) {
+	if wm == nil || spaceID == "" {
+		return
+	}
+	prefix := "space:" + spaceID + ":"
+	for k, wt := range wm.panelTabs {
+		if strings.HasPrefix(k, prefix) {
+			wt.close()
+			delete(wm.panelTabs, k)
+		}
+	}
+}
+
 func (wm *webManager) closeAll() {
 	if wm == nil {
 		return

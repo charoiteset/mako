@@ -106,10 +106,59 @@ func (m *model) leadingPanelOpen(d *layoutdoc.Doc) bool {
 	return false
 }
 
+// spaceWindowDetailsPanel draws the right details panel of a Space window
+// using the Space's layout document (Files, Source Control, Agents, plugins,
+// etc.), or an active sidebar page's aside.
+func spaceWindowDetailsPanel(m *model, sw *spaceWindowState) ggui.Widget {
+	return ggui.Component(func(build ggui.Build) ggui.Widget {
+		kept := &keptNodes{scope: ggui.CurrentScope(), kept: map[string]*keptNode{}}
+		build.OnCleanup(kept.disposeAll)
+		src := ggui.Derived(func(read ggui.Read) spaceWinSourceKey { return m.spaceWinSource(sw.spaceID) })
+		return ggui.Remount(src, func(_ ggui.Build, s spaceWinSourceKey) ggui.Widget {
+			d := m.parseSpaceWinDoc(s)
+			n := d.Node(layoutdoc.DetailsNode)
+			if n == nil || !n.Sized() {
+				return widget.EmptyBox()
+			}
+			v := &layoutDraw{m: m, kept: kept, sw: sw}
+			kept.pass++
+			var own ggui.Widget
+			if n.Kind == layoutdoc.KindBlock {
+				own = v.blockNode(nil, n, true).widget
+			} else {
+				own = v.node(n, false)
+			}
+			kept.sweep()
+			body := own
+			if sw.sidebarPage != nil {
+				body = ggui.Remount(activeAsideDerived(m, sw.sidebarPage), func(_ ggui.Build, name string) ggui.Widget {
+					if name == "" {
+						return own
+					}
+					return asidePanelViewIn(m, name, sw)
+				})
+			}
+			open := ggui.Derived(func(read ggui.Read) bool {
+				if sw.sidebarPage != nil && activeAside(m, sw.sidebarPage) != "" {
+					return true
+				}
+				return read.Get(sw.detailsOpenState())
+			})
+			return ggui.If(open, func() ggui.Widget {
+				return widget.Row(
+					spaceWindowDetailsEdge(sw),
+					widget.Box(body).BindWidth(sw.detailsWidthState()),
+				).Stretch()
+			})
+		})
+	})
+}
+
 // layoutDraw draws one document.
 type layoutDraw struct {
 	m    *model
 	kept *keptNodes
+	sw   *spaceWindowState
 }
 
 func (v *layoutDraw) node(n *layoutdoc.Node, root bool) ggui.Widget {
@@ -137,7 +186,7 @@ func (v *layoutDraw) blockNode(stackNode, child *layoutdoc.Node, solo bool) *kep
 		in = stackNode.ID
 	}
 	return v.kept.node(child, leafKey(child, solo, in), func(kn *keptNode) ggui.Widget {
-		return v.renderBlockNode(stackNode, child, blockPlace{Solo: solo}, func(fn func() []ui.MenuEntry) { kn.menu = fn })
+		return v.renderBlockNode(stackNode, child, blockPlace{Solo: solo, SpaceWindow: v.sw}, func(fn func() []ui.MenuEntry) { kn.menu = fn })
 	})
 }
 
@@ -253,7 +302,7 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing, leading bool) 
 		build := func(*keptNode) ggui.Widget {
 			if !isDynamicBlock(n.Block) {
 				if def, ok := v.m.layout.blocks.lookup(n.Block); ok {
-					bv := def.Build(v.m, n.Props, blockPlace{Solo: true})
+					bv := def.Build(v.m, n.Props, blockPlace{Solo: true, SpaceWindow: v.sw})
 					body := bv.Body
 					if def.Chrome == chromePanel {
 						body = soloPanel(v.m, nil, n, def, bv)
@@ -261,7 +310,7 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing, leading bool) 
 					return arrange(blockView{Body: body, Edge: bv.Edge})
 				}
 			}
-			return arrange(blockView{Body: v.renderBlockNode(nil, n, blockPlace{Solo: true}, nil)})
+			return arrange(blockView{Body: v.renderBlockNode(nil, n, blockPlace{Solo: true, SpaceWindow: v.sw}, nil)})
 		}
 		if n.ID == layoutdoc.SidebarNode || n.ID == layoutdoc.DetailsNode {
 			child = v.kept.node(n, leafKey(n, vertical, trailing, leading), build).widget
@@ -349,7 +398,10 @@ func (v *layoutDraw) stack(n *layoutdoc.Node) ggui.Widget {
 	if len(n.Children) == 1 {
 		return v.blockNode(n, n.Children[0], true).widget
 	}
-	st := v.m.nodeState(n)
+	active := v.m.nodeState(n).active
+	if v.sw != nil {
+		active = v.sw.stackActiveState(n)
+	}
 	pages := make([]ggui.Widget, len(n.Children))
 	menuRefs := make([]func() []ui.MenuEntry, len(n.Children))
 	for i, c := range n.Children {
@@ -362,7 +414,7 @@ func (v *layoutDraw) stack(n *layoutdoc.Node) ggui.Widget {
 			return nil
 		}
 	}
-	shown := ggui.Map(st.active, func(name string) int { return layoutdoc.StackIndex(n, name) })
+	shown := ggui.Map(active, func(name string) int { return layoutdoc.StackIndex(n, name) })
 	labels := ggui.Derived(func(read ggui.Read) []string {
 		read.Get(v.m.layout.blocks.rev) // a plugin's block's title comes with it
 		out := make([]string, len(n.Children))
@@ -372,7 +424,7 @@ func (v *layoutDraw) stack(n *layoutdoc.Node) ggui.Widget {
 		}
 		return out
 	}).WithEqual(slices.Equal)
-	choose := func(i int) { signal.Set(st.active, n.Children[i].Block) }
+	choose := func(i int) { signal.Set(active, n.Children[i].Block) }
 	beside := func(by int) int { return signal.Peek(shown) + by }
 	swipe := newPageSwipe(v.m,
 		func(by int) bool { return beside(by) >= 0 && beside(by) < len(n.Children) },

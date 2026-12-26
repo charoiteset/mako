@@ -55,7 +55,8 @@ func projectAgentsPanel(m *model) ggui.Widget {
 }
 
 func projectAgentsPanelView(m *model, at blockPlace) blockView {
-	root := signal.Derived(m.filesRoot)
+	sw := at.SpaceWindow
+	root := signal.Derived(func() fileRoot { return m.filesRootIn(sw) })
 	hasRoot := ggui.Map(root, func(r fileRoot) bool { return r.Path != "" })
 	tools := ggui.Reactive(func() ggui.Widget {
 		r := signal.Get(root)
@@ -78,15 +79,19 @@ func projectAgentsPanelView(m *model, at blockPlace) blockView {
 		return widget.Row(items...).Gap(7).Align(widget.AlignCenter)
 	})
 	return blockView{
-		Body:     projectAgentsPanelBody(m, false),
+		Body:     projectAgentsPanelBodyIn(m, sw, false),
 		Tools:    tools,
 		hasTools: hasRoot,
 	}
 }
 
 func projectAgentsPanelBody(m *model, withHeader bool) ggui.Widget {
-	root := signal.Derived(m.filesRoot)
-	pollWhileShown(m, root, agentsTab, 2*time.Second, m.loadProjectAgents, nil)
+	return projectAgentsPanelBodyIn(m, nil, withHeader)
+}
+
+func projectAgentsPanelBodyIn(m *model, sw *spaceWindowState, withHeader bool) ggui.Widget {
+	root := signal.Derived(func() fileRoot { return m.filesRootIn(sw) })
+	pollWhileShownIn(m, sw, root, agentsTab, 2*time.Second, m.loadProjectAgents, nil)
 	// The chosen session itself heads its project's agents.
 	agents := ggui.Remount(root, func(_ ggui.Build, r fileRoot) ggui.Widget {
 		if r.Path == "" {
@@ -96,16 +101,21 @@ func projectAgentsPanelBody(m *model, withHeader bool) ggui.Widget {
 	})
 	// The card is as tall as what it says while that fits, and scrolls in a
 	// panel shorter than it, rather than its lines drawn over each other.
-	card := widget.HugY(skin.Scroll(sessionCard(m)))
+	card := widget.HugY(skin.Scroll(sessionCardIn(m, sw)))
 	return widget.Column(card, hline(), widget.Expanded(agents)).Stretch()
 }
 
 // sessionCard is the chosen session at the top of the Agents tab: what it
 // is, what it does and where, and the rest of what is known of it opened.
 func sessionCard(m *model) ggui.Widget {
+	return sessionCardIn(m, nil)
+}
+
+func sessionCardIn(m *model, sw *spaceWindowState) ggui.Widget {
 	more := ggui.State(false)
 	return ggui.Reactive(func() ggui.Widget {
-		s, ok := sessionIn(m.sessions.list(), m.layout.activeTab())
+		tabID := m.activeWorkspaceContext(sw).tabID
+		s, ok := sessionIn(m.sessions.list(), tabID)
 		if !ok {
 			return widget.Box(muted(widget.Text(T("No session selected.")).Size(12.5))).Pad(10, 12)
 		}

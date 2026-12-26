@@ -276,10 +276,14 @@ func launchAvatar(m *model, agent string) ggui.Widget {
 // interactive bot avatar tracking the active session's live state, with quick
 // mood and avatar controls.
 func avatarBlockPanel(m *model) ggui.Widget {
+	return avatarBlockPanelIn(m, nil)
+}
+
+func avatarBlockPanelIn(m *model, sw *spaceWindowState) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		cfg := signal.Get(m.Prefs).BotAvatar
 		m.sessions.unread()
-		sel := m.layout.activeTab()
+		sel := m.activeWorkspaceContext(sw).tabID
 		sessions := m.sessions.list()
 		titles := m.sessions.titles()
 

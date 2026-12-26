@@ -161,18 +161,34 @@ type searchView struct {
 }
 
 // openSearch shows the search of the project, its field ready to type in.
-func (m *model) openSearch() { m.overlays.openSearch() }
+func (m *model) openSearch() { m.openSearchIn("") }
+
+func (m *model) openSearchIn(owner string) { m.overlays.openSearchIn(owner) }
 
 // searchDialog is the search of the project shown, over the window: a
 // line found opens its file there and closes it.
-func searchDialog(m *model) ggui.Widget {
-	content := ggui.If(m.overlays.SearchOpen, func() ggui.Widget { return widget.Box(searchPanel(m)).Height(560) })
-	return surface.Present(m.overlays.SearchOpen, ui.Dialog(T("Search the project"), content).Width(760))
+func searchDialog(m *model) ggui.Widget { return searchDialogFor(m, "") }
+
+func searchDialogFor(m *model, owner string) ggui.Widget {
+	open := ggui.Bind(func(read ggui.Read) bool {
+		return read.Get(m.overlays.SearchOpen) && read.Get(m.overlays.SearchOwner) == owner
+	}, func(turn ggui.UI, v bool) {
+		switch {
+		case v:
+			turn.Set(m.overlays.SearchOwner, owner)
+			turn.Set(m.overlays.SearchOpen, true)
+		case turn.Peek(m.overlays.SearchOwner) == owner:
+			turn.Set(m.overlays.SearchOpen, false)
+		}
+	})
+	content := ggui.If(open, func() ggui.Widget { return widget.Box(searchPanelFor(m, owner)).Height(560) })
+	return surface.Present(open, ui.Dialog(T("Search the project"), content).Width(760))
 }
 
 // runSearch searches the project shown for what the Search field holds.
 func (m *model) runSearch() {
-	root := signal.Untrack(m.filesRoot)
+	sw := m.layout.spaceWindow(signal.Peek(m.overlays.SearchOwner))
+	root := signal.Untrack(func() fileRoot { return m.filesRootIn(sw) })
 	q := signal.Peek(m.overlays.SearchQuery)
 	if root.Path == "" || strings.TrimSpace(q) == "" {
 		return
@@ -194,10 +210,12 @@ func (m *model) runSearch() {
 }
 
 // searchPanel is the search: a field, and the lines found, by file.
-func searchPanel(m *model) ggui.Widget {
+func searchPanel(m *model) ggui.Widget { return searchPanelFor(m, "") }
+
+func searchPanelFor(m *model, owner string) ggui.Widget {
 	field := ui.TextField(m.overlays.SearchQuery).Placeholder(T("Search the project's files")).Name(T("Search")).
 		OnSubmit(func(string) { m.runSearch() })
-	focus := m.overlays.attachSearchField(field)
+	focus := m.overlays.attachSearchFieldFor(owner, field)
 	results := ggui.View(m.overlays.Search, func(v searchView) ggui.Widget {
 		switch {
 		case v.Loading:
@@ -209,7 +227,7 @@ func searchPanel(m *model) ggui.Widget {
 		case len(v.Result.GetMatches()) == 0:
 			return widget.Box(muted(widget.Text(T("Nothing found.")).Size(12.5))).Pad(14, 16)
 		}
-		return searchResults(m, v)
+		return searchResultsFor(m, owner, v)
 	})
 	return widget.Column(
 		widget.Box(widget.Row(widget.Expanded(focus), iconButton("search", T("Search"), m.runSearch)).Gap(6)).Pad(8, 10),
@@ -219,7 +237,9 @@ func searchPanel(m *model) ggui.Widget {
 }
 
 // searchResults lists the lines found under their files.
-func searchResults(m *model, v searchView) ggui.Widget {
+func searchResults(m *model, v searchView) ggui.Widget { return searchResultsFor(m, "", v) }
+
+func searchResultsFor(m *model, owner string, v searchView) ggui.Widget {
 	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5}
 	fold := strings.IndexFunc(v.Query, unicode.IsUpper) < 0
 	var rows []ggui.Widget
@@ -247,7 +267,11 @@ func searchResults(m *model, v searchView) ggui.Widget {
 			widget.Box(widget.Text(fmt.Sprint(match.GetLine())).Style(mono).Color(skin.ExtraMuted).NoWrap()).Width(36),
 			widget.Expanded(markQuery(text, v.Query, fold, mono)),
 		).Gap(4)
-		rows = append(rows, ui.ButtonWith(row, func(ggui.UI) { m.overlays.closeSearch(); m.openFileAt(it, int(line)) }).Ghost().Pad(2, 12, 2, 18).Radius(0).
+		rows = append(rows, ui.ButtonWith(row, func(ggui.UI) {
+			sw := m.layout.spaceWindow(owner)
+			m.overlays.closeSearch()
+			m.openFileAtIn(sw, it, int(line))
+		}).Ghost().Pad(2, 12, 2, 18).Radius(0).
 			Name(fmt.Sprintf("%s:%d", match.GetPath(), match.GetLine())))
 	}
 	note := Tf("%d results in %d files", len(v.Result.GetMatches()), files)

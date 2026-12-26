@@ -110,6 +110,7 @@ func trashFile(path string) error {
 // fileAsk is a file operation waiting on the user: a name for a new file
 // or folder, or for a rename, or a yes to a delete or move to Trash.
 type fileAsk struct {
+	Owner string   // "" main window, or Space window ID
 	Op    string   // a protocol.File* operation
 	Item  fileItem // the folder a new one goes in, or what is renamed or deleted
 	Local bool     // item lives on this machine; delete moves it to the OS Trash
@@ -162,7 +163,11 @@ func (o fileOps) ask(op string, it fileItem) {
 // askFor asks for what op needs, noting whether it lives on this machine so
 // delete prompts for Move to Trash instead of permanent remote deletion.
 func (o fileOps) askFor(op string, it fileItem, local bool) {
-	signal.Set(o.Ask, fileAsk{Op: op, Item: it, Local: local})
+	o.askForIn("", op, it, local)
+}
+
+func (o fileOps) askForIn(owner, op string, it fileItem, local bool) {
+	signal.Set(o.Ask, fileAsk{Owner: owner, Op: op, Item: it, Local: local})
 	signal.Set(o.Err, "")
 	switch op {
 	case protocol.FileDelete:
@@ -174,6 +179,14 @@ func (o fileOps) askFor(op string, it fileItem, local bool) {
 		signal.Set(o.Name, "")
 	}
 	signal.Set(o.NameOpen, true)
+}
+
+func (o fileOps) closeIn(owner string) {
+	if signal.Peek(o.Ask).Owner != owner {
+		return
+	}
+	signal.Set(o.NameOpen, false)
+	signal.Set(o.DeleteOpen, false)
 }
 
 // validName reports why a name cannot be a file's, or "" when it can.
@@ -245,8 +258,27 @@ func (o fileOps) submit(m *model, note func(string), done func(fileAsk, *protoco
 }
 
 // dialogs are the name prompt and the delete confirmation, which submit.
-func (o fileOps) dialogs(submit func()) ggui.Widget {
+func (o fileOps) dialogs(submit func()) ggui.Widget { return o.dialogsFor("", submit) }
+
+func (o fileOps) dialogsFor(owner string, submit func()) ggui.Widget {
+	nameOpen := ggui.Bind(func(read ggui.Read) bool {
+		return read.Get(o.NameOpen) && read.Get(o.Ask).Owner == owner
+	}, func(turn ggui.UI, v bool) {
+		if !v && turn.Peek(o.Ask).Owner == owner {
+			turn.Set(o.NameOpen, false)
+		}
+	})
+	delOpen := ggui.Bind(func(read ggui.Read) bool {
+		return read.Get(o.DeleteOpen) && read.Get(o.Ask).Owner == owner
+	}, func(turn ggui.UI, v bool) {
+		if !v && turn.Peek(o.Ask).Owner == owner {
+			turn.Set(o.DeleteOpen, false)
+		}
+	})
 	return ggui.View(o.Ask, func(a fileAsk) ggui.Widget {
+		if a.Owner != owner {
+			return widget.EmptyBox()
+		}
 		title, action := T("New file"), T("Create")
 		switch a.Op {
 		case protocol.FileMkdir:
@@ -269,10 +301,10 @@ func (o fileOps) dialogs(submit func()) ggui.Widget {
 			}
 		}
 		return widget.Stack(
-			nameDialog(nameAsk{Open: o.NameOpen, Text: o.Name, Err: o.Err,
+			nameDialog(nameAsk{Open: nameOpen, Text: o.Name, Err: o.Err,
 				Title: title, Field: T("File name"), Action: action, Submit: submit}),
 			alertDialog(alertAsk{
-				Open:        o.DeleteOpen,
+				Open:        delOpen,
 				Title:       delTitle,
 				Body:        what,
 				Action:      delAction,
@@ -285,7 +317,15 @@ func (o fileOps) dialogs(submit func()) ggui.Widget {
 
 // askFile asks, in the Files tab, for what op needs.
 func (m *model) askFile(op string, it fileItem) {
-	m.files.Ops.askFor(op, it, m.onThisMachine(it.Node))
+	m.askFileIn(m.activeWindowOwner(), op, it)
+}
+
+func (m *model) askFileIn(owner, op string, it fileItem) {
+	m.files.Ops.askForIn(owner, op, it, m.onThisMachine(it.Node))
+}
+
+func (m *model) closeFileDialogsIn(owner string) {
+	m.files.Ops.closeIn(owner)
 }
 
 // submitFile carries out the operation the Files tab asked, then shows
@@ -293,10 +333,11 @@ func (m *model) askFile(op string, it fileItem) {
 func (m *model) submitFile() {
 	m.files.Ops.submit(m, signal.Setter(m.files.Note), func(a fileAsk, f *protocol.File) {
 		it := a.Item
+		sw := m.layout.spaceWindow(a.Owner)
 		signal.Set(m.files.Note, "")
 		switch a.Op {
 		case protocol.FileCreate:
-			m.openFile(fileItem{Key: dirKey(it.Node, f.GetPath()), Node: it.Node, Path: f.GetPath(), Name: baseName(f.GetPath())})
+			m.openFileIn(sw, fileItem{Key: dirKey(it.Node, f.GetPath()), Node: it.Node, Path: f.GetPath(), Name: baseName(f.GetPath())})
 		case protocol.FileMkdir:
 			signal.Update(m.files.Open, func(v map[string]bool) map[string]bool {
 				v = maps.Clone(v)
@@ -304,9 +345,7 @@ func (m *model) submitFile() {
 				return v
 			})
 		case protocol.FileRename, protocol.FileDelete:
-			if p := signal.Peek(m.files.Preview); p.Key == it.Key {
-				signal.Set(m.files.Preview, filePreview{})
-			}
+			m.clearFilePreview(sw, it.Key)
 		}
 	})
 }
@@ -364,8 +403,12 @@ func (m *model) pathExternalMenuItems(node, path string, isDir bool, rootPath st
 
 // pathCopyMenuItems builds the shared path insertion and clipboard menu items.
 func (m *model) pathCopyMenuItems(node, path, rootPath string) []ui.MenuEntry {
+	return m.pathCopyMenuItemsIn(nil, node, path, rootPath)
+}
+
+func (m *model) pathCopyMenuItemsIn(sw *spaceWindowState, node, path, rootPath string) []ui.MenuEntry {
 	items := []ui.MenuEntry{
-		ui.MenuItem(T("Insert path in the message"), func(ggui.UI) { m.insertPath("", path) }),
+		ui.MenuItem(T("Insert path in the message"), func(ggui.UI) { m.insertPathIn(sw, "", path) }),
 		ui.MenuItem(T("Copy path"), func(ggui.UI) { ggui.CurrentClipboard().Write(path) }),
 	}
 	if rel := m.relativePathForMenu(node, path, rootPath); rel != "" {
@@ -451,18 +494,33 @@ func (h *fileTreeHits) rowAt(localAt ggui.Point) (fileItem, bool) {
 
 // fileMenuItems builds the context menu entries for a row of the Files tab.
 func fileMenuItems(m *model, it fileItem) []ui.MenuEntry {
-	root := signal.Untrack(m.filesRoot)
+	return fileMenuItemsIn(m, nil, it)
+}
+
+func fileMenuItemsIn(m *model, sw *spaceWindowState, it fileItem) []ui.MenuEntry {
+	root := signal.Untrack(func() fileRoot { return m.filesRootIn(sw) })
+	owner := ""
+	if sw != nil {
+		owner = sw.spaceID
+	}
+	askFn := func(op string, item fileItem) { m.askFileIn(owner, op, item) }
 	var items []ui.MenuEntry
 	switch {
 	case it.Dir:
 		items = append(items,
-			ui.MenuItem(T("New session here…"), func(ggui.UI) { m.openNew(it.Node, it.Path) }))
+			ui.MenuItem(T("New session here…"), func(ggui.UI) {
+				if sw != nil {
+					m.openNewInKey(sw.peekLayoutKey(), signal.Peek(sw.focusGroup), it.Node, it.Path)
+				} else {
+					m.openNew(it.Node, it.Path)
+				}
+			}))
 	case isImage(it.Name):
-		items = append(items, ui.MenuItem(T("Preview"), func(turn ggui.UI) { turn.Set(m.files.Sel, it.Key); m.openPreview(it) }))
+		items = append(items, ui.MenuItem(T("Preview"), func(turn ggui.UI) { turn.Set(m.files.Sel, it.Key); m.openPreviewIn(sw, it) }))
 	default:
-		items = append(items, ui.MenuItem(T("Open"), func(turn ggui.UI) { turn.Set(m.files.Sel, it.Key); m.openFile(it) }))
+		items = append(items, ui.MenuItem(T("Open"), func(turn ggui.UI) { turn.Set(m.files.Sel, it.Key); m.openFileIn(sw, it) }))
 	}
-	items = append(items, m.pathCopyMenuItems(it.Node, it.Path, root.Path)...)
+	items = append(items, m.pathCopyMenuItemsIn(sw, it.Node, it.Path, root.Path)...)
 	items = append(items, m.pathExternalMenuItems(it.Node, it.Path, it.Dir, root.Path, nil, signal.Setter(m.files.Note))...)
 	if it.Dir {
 		items = append(items, m.editorItems(it.Node, it.Path, nil, signal.Setter(m.files.Note))...)
@@ -474,21 +532,21 @@ func fileMenuItems(m *model, it fileItem) []ui.MenuEntry {
 		items = append(items, ui.MenuItem(T("Copy"), func(turn ggui.UI) {
 			turn.Set(m.files.Clip, pathDrag{Node: it.Node, Path: it.Path, Dir: true})
 		}))
-		items = append(items, folderItems(m, dirItem(it.Node, it.Path), m.askFile)...)
+		items = append(items, folderItems(m, dirItem(it.Node, it.Path), askFn)...)
 		return append(items, ui.MenuSeparator(), ui.MenuItem(T("Refresh"), func(turn ggui.UI) {
 			m.reloadOpen(it.Node, it.Path, turn.Peek(m.files.Open))
 		}))
 	}
 	items = append(items, clipItems(m, it)...)
-	items = append(items, folderItems(m, folderOf(it), m.askFile)...)
+	items = append(items, folderItems(m, folderOf(it), askFn)...)
 	deleteLabel := T("Delete…")
 	if m.onThisMachine(it.Node) {
 		deleteLabel = T("Move to Trash…")
 	}
 	items = append(items,
-		ui.MenuItem(T("Rename…"), func(ggui.UI) { m.askFile(protocol.FileRename, it) }),
+		ui.MenuItem(T("Rename…"), func(ggui.UI) { askFn(protocol.FileRename, it) }),
 		ui.MenuSeparator(),
-		ui.MenuItem(deleteLabel, func(ggui.UI) { m.askFile(protocol.FileDelete, it) }),
+		ui.MenuItem(deleteLabel, func(ggui.UI) { askFn(protocol.FileDelete, it) }),
 	)
 	return items
 }
@@ -531,12 +589,24 @@ func (m *model) showInFileManager(it fileItem) {
 
 // newInRoot is the Files header's menu of what to make in the project.
 func newInRoot(m *model, r fileRoot) ggui.Widget {
+	return newInRootIn(m, nil, r)
+}
+
+func newInRootIn(m *model, sw *spaceWindowState, r fileRoot) ggui.Widget {
 	root := dirItem(r.Node, r.Path)
+	owner := ""
+	if sw != nil {
+		owner = sw.spaceID
+	}
 	return iconMenu(ui.MenuWith(icon("plus"),
-		ui.MenuItem(T("New file…"), func(ggui.UI) { m.askFile(protocol.FileCreate, root) }),
-		ui.MenuItem(T("New folder…"), func(ggui.UI) { m.askFile(protocol.FileMkdir, root) }),
+		ui.MenuItem(T("New file…"), func(ggui.UI) { m.askFileIn(owner, protocol.FileCreate, root) }),
+		ui.MenuItem(T("New folder…"), func(ggui.UI) { m.askFileIn(owner, protocol.FileMkdir, root) }),
 	).Name(T("New in project")), 6)
 }
 
 // fileDialogs are the Files tab's name prompt and delete confirmation.
-func fileDialogs(m *model) ggui.Widget { return m.files.Ops.dialogs(m.submitFile) }
+func fileDialogs(m *model) ggui.Widget { return fileDialogsFor(m, "") }
+
+func fileDialogsFor(m *model, owner string) ggui.Widget {
+	return m.files.Ops.dialogsFor(owner, m.submitFile)
+}

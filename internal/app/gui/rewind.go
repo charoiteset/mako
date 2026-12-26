@@ -27,7 +27,8 @@ import (
 // rewindDialogState is the rewind dialog's. The fields that are not states
 // are set as it opens, before Open.
 type rewindDialogState struct {
-	Open *ggui.StateValue[bool]
+	Open     *ggui.StateValue[bool]
+	WindowID *ggui.StateValue[string]
 	// gen counts the openings: a listing answered for an earlier one is
 	// not this one's.
 	gen           int
@@ -58,6 +59,7 @@ type rewindDialogState struct {
 func newRewindDialogState() *rewindDialogState {
 	return &rewindDialogState{
 		Open:        ggui.State(false),
+		WindowID:    ggui.State(""),
 		Checkpoints: ggui.State([]gitops.CheckpointEntry(nil)),
 		Selected:    ggui.State(""),
 		Own:         ggui.State(""),
@@ -196,6 +198,7 @@ func (m *model) openRewindDialogAt(id string, info *protocol.SessionInfo, msg *p
 	signal.Set(st.Own, "")
 	signal.Set(st.Err, "")
 	signal.Set(st.Loading, code)
+	signal.Set(st.WindowID, m.activeWindowOwner())
 	signal.Set(st.Open, true)
 	if !code {
 		return
@@ -240,6 +243,14 @@ func (m *model) rewindListed(gen int, res *protocol.GitResult, err error) {
 func (m *model) closeRewindDialog() {
 	m.overlays.Rewind.gen++
 	signal.Set(m.overlays.Rewind.Open, false)
+}
+
+// closeRewindIn closes the rewind dialog if it belongs to windowID.
+func (m *model) closeRewindIn(windowID string) {
+	st := m.overlays.Rewind
+	if signal.Peek(st.Open) && signal.Peek(st.WindowID) == windowID {
+		m.closeRewindDialog()
+	}
 }
 
 // restoreCodeCheckpoint puts the session's files back as checkpoint cp has
@@ -338,10 +349,21 @@ func rewindConversationTurnIndex(turnIdx int, fullHistory bool, messageID string
 	return turnIdx
 }
 
-func rewindDialog(m *model) ggui.Widget {
+func rewindDialog(m *model) ggui.Widget { return rewindDialogIn(m, "") }
+
+func rewindDialogIn(m *model, windowID string) ggui.Widget {
 	st := m.overlays.Rewind
+	open := ggui.Bind(func(read ggui.Read) bool { return read.Get(st.Open) && read.Get(st.WindowID) == windowID }, func(turn ggui.UI, v bool) {
+		switch {
+		case v:
+			turn.Set(st.WindowID, windowID)
+			turn.Set(st.Open, true)
+		case turn.Peek(st.WindowID) == windowID:
+			m.closeRewindDialog()
+		}
+	})
 	body := ggui.Reactive(func() ggui.Widget {
-		if !signal.Get(st.Open) || st.Info == nil {
+		if !signal.Get(open) || st.Info == nil {
 			return widget.EmptyBox()
 		}
 		loading := signal.Get(st.Loading)
@@ -447,5 +469,5 @@ func rewindDialog(m *model) ggui.Widget {
 		rows = append(rows, widget.Wrap(buttons...).Gap(8).RunGap(8).Align(widget.AlignCenter))
 		return widget.Column(rows...).Gap(12).Stretch()
 	})
-	return surface.Present(st.Open, ui.Dialog(T("Rewind from here"), skin.ScrollControls(body)).Width(480))
+	return surface.Present(open, ui.Dialog(T("Rewind from here"), skin.ScrollControls(body)).Width(480))
 }

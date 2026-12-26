@@ -380,11 +380,20 @@ func canFallbackExternally(m *model, wt *webTab, rawURL string) bool {
 
 // browserPanelView renders the mako.browser NoProps() layout block, bound to a
 // local project-scoped browser controller kept completely outside WindowLayouts CRDT.
-func browserPanelView(m *model, _ blockPlace) blockView {
+func browserPanelView(m *model, at blockPlace) blockView {
+	sw := at.SpaceWindow
 	body := ggui.Reactive(func() ggui.Widget {
-		root := m.filesRoot()
-		scope := signal.Get(m.chrome.Scope)
-		scopeKey := cmp.Or(scope.Section, dirKey(root.Node, root.Path), "default")
+		root := m.filesRootIn(sw)
+		var section string
+		if sw != nil && sw.scope != nil {
+			section = signal.Get(sw.scope).Section
+		} else {
+			section = signal.Get(m.chrome.Scope).Section
+		}
+		scopeKey := cmp.Or(section, dirKey(root.Node, root.Path), "default")
+		if sw != nil {
+			scopeKey = "space:" + sw.spaceID + ":" + scopeKey
+		}
 		wt := m.ensurePanelBrowserTab(scopeKey, root)
 		if wt == nil {
 			return widget.Center(muted(widget.Text(T("Browser unavailable")).Size(13)))

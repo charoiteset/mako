@@ -50,8 +50,10 @@ var makoViews = map[string]blockDef{
 			v.Body = widget.Column(worktreeLeftoversBanner(m), widget.Expanded(v.Body)).Stretch()
 			return v
 		}},
-	agentsTab:             {Chrome: chromePanel, Icon: "users", Build: func(m *model, _ map[string]any, at blockPlace) blockView { return projectAgentsPanelView(m, at) }},
-	layoutdoc.BlockAvatar: {Chrome: chromePanel, Icon: "bot", Build: func(m *model, _ map[string]any, _ blockPlace) blockView { return blockView{Body: avatarBlockPanel(m)} }},
+	agentsTab: {Chrome: chromePanel, Icon: "users", Build: func(m *model, _ map[string]any, at blockPlace) blockView { return projectAgentsPanelView(m, at) }},
+	layoutdoc.BlockAvatar: {Chrome: chromePanel, Icon: "bot", Build: func(m *model, _ map[string]any, at blockPlace) blockView {
+		return blockView{Body: avatarBlockPanelIn(m, at.SpaceWindow)}
+	}},
 	layoutdoc.BlockBrowser: {Chrome: chromePanel, Icon: "globe", Label: func(*model) string { return T("Browser") },
 		Build: func(m *model, _ map[string]any, at blockPlace) blockView { return browserPanelView(m, at) }},
 }

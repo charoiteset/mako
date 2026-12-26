@@ -26,6 +26,7 @@ type overlayState struct {
 	RenameText      *ggui.StateValue[string]
 	RenameErr       *ggui.StateValue[string]
 	GoalOpen        *ggui.StateValue[bool]
+	GoalOwner       *ggui.StateValue[string]
 	GoalText        *ggui.StateValue[string]
 	GoalErr         *ggui.StateValue[string]
 	goalSession     string // the session GoalOpen edits
@@ -41,10 +42,12 @@ type overlayState struct {
 	findStepGen  uint64
 
 	// Project-wide search modal (see search.go).
-	SearchQuery *ggui.StateValue[string]
-	SearchOpen  *ggui.StateValue[bool]
-	Search      *ggui.StateValue[searchView]
-	searchFocus ggui.FocusRef
+	SearchQuery    *ggui.StateValue[string]
+	SearchOpen     *ggui.StateValue[bool]
+	SearchOwner    *ggui.StateValue[string]
+	Search         *ggui.StateValue[searchView]
+	searchFocus    ggui.FocusRef
+	secSearchFocus map[string]*ggui.FocusRef
 
 	// Diff draft review drawer and git/confirmation/trust modals.
 	DraftReview     *ggui.StateValue[[]draftReviewComment]
@@ -70,6 +73,7 @@ func newOverlayState() *overlayState {
 		RenameText:      ggui.State(""),
 		RenameErr:       ggui.State(""),
 		GoalOpen:        ggui.State(false),
+		GoalOwner:       ggui.State(""),
 		GoalText:        ggui.State(""),
 		GoalErr:         ggui.State(""),
 		FindOpen:        ggui.State(false),
@@ -78,6 +82,7 @@ func newOverlayState() *overlayState {
 		FindTab:         ggui.State(""),
 		SearchQuery:     ggui.State(""),
 		SearchOpen:      ggui.State(false),
+		SearchOwner:     ggui.State(""),
 		Search:          ggui.State(searchView{}).WithEqual(deepEqual),
 		DraftReview:     ggui.State([]draftReviewComment(nil)),
 		DraftReviewOpen: ggui.State(false),
@@ -113,7 +118,12 @@ func (o *overlayState) closeRenameIn(owner string) {
 }
 
 func (o *overlayState) openGoal(id, currentText string) {
+	o.openGoalIn("", id, currentText)
+}
+
+func (o *overlayState) openGoalIn(owner, id, currentText string) {
 	o.goalSession = id
+	signal.Set(o.GoalOwner, owner)
 	signal.Set(o.GoalText, currentText)
 	signal.Set(o.GoalErr, "")
 	signal.Set(o.GoalOpen, true)
@@ -122,6 +132,12 @@ func (o *overlayState) openGoal(id, currentText string) {
 func (o *overlayState) goalTarget() string { return o.goalSession }
 
 func (o *overlayState) closeGoal() { signal.Set(o.GoalOpen, false) }
+
+func (o *overlayState) closeGoalIn(owner string) {
+	if signal.Peek(o.GoalOpen) && signal.Peek(o.GoalOwner) == owner {
+		o.closeGoal()
+	}
+}
 
 // In-tab find bar ------------------------------------------------------------
 
@@ -204,16 +220,44 @@ func (o *overlayState) bindFindStep(step func(int)) func() {
 
 // Project search & draft review ----------------------------------------------
 
-func (o *overlayState) openSearch() {
-	o.searchFocus.Focus()
+func (o *overlayState) openSearch() { o.openSearchIn("") }
+
+func (o *overlayState) openSearchIn(owner string) {
+	signal.Set(o.SearchOwner, owner)
+	o.searchFocusFor(owner).Focus()
 	signal.Set(o.SearchOpen, true)
 }
 
+func (o *overlayState) searchFocusFor(owner string) *ggui.FocusRef {
+	if owner == "" {
+		return &o.searchFocus
+	}
+	if o.secSearchFocus == nil {
+		o.secSearchFocus = map[string]*ggui.FocusRef{}
+	}
+	ref := o.secSearchFocus[owner]
+	if ref == nil {
+		ref = &ggui.FocusRef{}
+		o.secSearchFocus[owner] = ref
+	}
+	return ref
+}
+
 func (o *overlayState) attachSearchField(w ggui.Widget) ggui.Widget {
-	return o.searchFocus.Attach(w)
+	return o.attachSearchFieldFor("", w)
+}
+
+func (o *overlayState) attachSearchFieldFor(owner string, w ggui.Widget) ggui.Widget {
+	return o.searchFocusFor(owner).Attach(w)
 }
 
 func (o *overlayState) closeSearch() { signal.Set(o.SearchOpen, false) }
+
+func (o *overlayState) closeSearchIn(owner string) {
+	if signal.Peek(o.SearchOpen) && signal.Peek(o.SearchOwner) == owner {
+		o.closeSearch()
+	}
+}
 
 func (o *overlayState) nextDraftReviewID() string {
 	o.draftReviewSeq++

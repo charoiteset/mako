@@ -179,7 +179,15 @@ func onSidebarPage(m *model, block string) bool {
 // title over the block, as a panel's block is drawn, without the handle
 // that moves one, the aside being no node of the layout.
 func asidePanelView(m *model, name string) ggui.Widget {
-	pg, ok := activeSidebarPageDef(m, m.chrome.SidebarPage)
+	return asidePanelViewIn(m, name, nil)
+}
+
+func asidePanelViewIn(m *model, name string, sw *spaceWindowState) ggui.Widget {
+	active := m.chrome.SidebarPage
+	if sw != nil {
+		active = sw.sidebarPage
+	}
+	pg, ok := activeSidebarPageDef(m, active)
 	if !ok {
 		return widget.EmptyBox().Fill(skin.Surface0)
 	}
@@ -187,7 +195,7 @@ func asidePanelView(m *model, name string) ggui.Widget {
 	if !ok || aside.Block != name {
 		return widget.EmptyBox().Fill(skin.Surface0)
 	}
-	return asideView(m, aside, nil)
+	return asideView(m, aside, sw)
 }
 
 func asideView(m *model, aside sidebarPageDef, sw *spaceWindowState) ggui.Widget {
@@ -488,7 +496,7 @@ func pluginMainPageHeaderBar(m *model, pg sidebarPageDef, onClose func()) ggui.W
 func mainPluginPageViewIn(m *model, pg sidebarPageDef, sw *spaceWindowState) ggui.Widget {
 	page := pluginPageBody(m, pg, sw)
 	aside, ok := asideOf(signal.Peek(m.plugins.List), pg)
-	if !ok || (sw == nil && hasDetailsPanel(m.layout.peekWinDoc())) {
+	if !ok || hasDetailsPanel(m.spaceWinDocPeek(sw)) {
 		return page
 	}
 	return widget.Row(

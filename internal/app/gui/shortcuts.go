@@ -1280,7 +1280,7 @@ func (m *model) shortcutAction(id string) func() {
 		}
 	case "close_tab":
 		return func() {
-			if m.closeViewer() {
+			if m.closeViewerFor("") {
 				return // the image was over the tab
 			}
 			if id := m.layout.peekActiveTab(); id != "" {

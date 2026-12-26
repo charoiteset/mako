@@ -20,6 +20,21 @@ func (m *model) setComposerDraft(id, text string) { signal.Set(m.chatState(id).d
 // chatTarget is the session a message would go to: the focused one while it
 // shows Chat, else a pane that does.
 func (m *model) chatTarget() string {
+	return m.chatTargetIn(nil)
+}
+
+func (m *model) chatTargetIn(sw *spaceWindowState) string {
+	if sw != nil {
+		if id := m.peekSpaceWindowActiveTab(sw); m.chatOn(id) {
+			return id
+		}
+		for _, g := range m.peekLayoutForKey(sw.peekLayoutKey()).groups() {
+			if id := g.Active; m.chatOn(id) {
+				return id
+			}
+		}
+		return ""
+	}
 	if id := m.layout.activeTab(); m.chatOn(id) {
 		return id
 	}

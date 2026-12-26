@@ -349,9 +349,13 @@ func pluginBlockNodeID(doc *layoutdoc.Doc, blockName string) string {
 // activeLayoutDoc returns the active space's layout document name and parsed doc.
 func (m *model) activeLayoutDoc() (string, *layoutdoc.Doc) {
 	p := m.spacesNow()
-	docName := layoutdoc.DefaultName
-	if sp, ok := p.spaceOf(p.Space); ok && sp.Layout != "" {
-		docName = sp.Layout
+	docName := p.shownLayoutName()
+	if owner := m.activeWindowOwner(); owner != "" {
+		if ref, ok := paneOfOwner(owner); ok {
+			docName = p.layoutNameOf(keySpace(ref.Key))
+		} else {
+			docName = p.layoutNameOf(owner)
+		}
 	}
 	if raw := p.WindowLayouts[docName]; len(raw) > 0 {
 		if d, err := layoutdoc.Parse(raw, m.layout.blocks); err == nil {

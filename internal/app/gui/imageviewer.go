@@ -22,7 +22,11 @@ import (
 // Keep the thumbnail visible while reading the original from the owning
 // node. A late response belongs only to the dialog that requested it.
 func (m *model) showChatImage(node, path string, thumb mdview.Image) {
-	v := m.showMedia(baseName(path), thumb)
+	m.showChatImageIn(m.activeWindowOwner(), node, path, thumb)
+}
+
+func (m *model) showChatImageIn(owner, node, path string, thumb mdview.Image) {
+	v := m.showMediaIn(owner, baseName(path), thumb)
 	v.original = thumb.Size
 	v.copy = func() { m.copyImageFile(node, path, nil) }
 	switch {
@@ -52,7 +56,12 @@ func (m *model) showChatImage(node, path string, thumb mdview.Image) {
 }
 
 func (m *model) showMedia(name string, media mdview.Image) *imageCanvas {
+	return m.showMediaIn(m.activeWindowOwner(), name, media)
+}
+
+func (m *model) showMediaIn(owner, name string, media mdview.Image) *imageCanvas {
 	v := &imageCanvas{
+		owner:  owner,
 		name:   name,
 		media:  ggui.State(media),
 		image:  ggui.State(media.Img),
@@ -85,13 +94,27 @@ func (m *model) closeViewer() bool {
 	return true
 }
 
+// closeViewerFor closes the open image viewer if it belongs to owner, and
+// reports whether it closed one.
+func (m *model) closeViewerFor(owner string) bool {
+	v := signal.Peek(m.files.Viewer)
+	if v == nil || v.owner != owner {
+		return false
+	}
+	return m.closeViewer()
+}
+
 func (m *model) showImage(name string, img *ggfx.Image) *imageCanvas {
+	return m.showImageIn(m.activeWindowOwner(), name, img)
+}
+
+func (m *model) showImageIn(owner, name string, img *ggfx.Image) *imageCanvas {
 	var media mdview.Image
 	if img != nil {
 		b := img.Bounds()
 		media = mdview.Image{Img: img, Size: ggui.Sz(float64(b.Dx()), float64(b.Dy()))}
 	}
-	return m.showMedia(name, media)
+	return m.showMediaIn(owner, name, media)
 }
 
 func (v *imageCanvas) setMedia(media mdview.Image) {
@@ -99,15 +122,21 @@ func (v *imageCanvas) setMedia(media mdview.Image) {
 	signal.Set(v.image, media.Img)
 }
 
-func imageViewer(m *model) ggui.Widget {
+func imageViewer(m *model) ggui.Widget { return imageViewerFor(m, "") }
+
+func imageViewerFor(m *model, owner string) ggui.Widget {
 	return ggui.View(m.files.Viewer, func(v *imageCanvas) ggui.Widget {
-		if v == nil {
+		if v == nil || v.owner != owner {
 			return widget.EmptyBox()
 		}
 		if m.window != nil {
 			signal.OnCleanup(watchImagePinch(m, v))
 		}
-		closeView := func() { m.closeViewer() }
+		closeView := func() {
+			if signal.Peek(m.files.Viewer) == v {
+				m.closeViewer()
+			}
+		}
 		open := ggui.Bind(func(read ggui.Read) bool { return read.Get(m.files.Viewer) == v }, func(turn ggui.UI, b bool) {
 			if !b {
 				closeView()
@@ -158,6 +187,7 @@ func imageViewer(m *model) ggui.Widget {
 // Zoom is relative to the initial fit. Pan offsets are in viewport points.
 type imageCanvas struct {
 	ggui.Interactive
+	owner         string // "" main window, spaceID, or paneWindowOwner
 	name          string
 	media         *ggui.StateValue[mdview.Image]
 	image         *ggui.StateValue[*ggfx.Image]

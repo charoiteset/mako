@@ -134,7 +134,7 @@ func (m *model) askEditGoal(id string) {
 	if !ok {
 		return
 	}
-	m.overlays.openGoal(id, s.GetGoal().GetText())
+	m.overlays.openGoalIn(m.activeWindowOwner(), id, s.GetGoal().GetText())
 }
 
 // submitGoal applies the edited goal objective to the active goal dialog target.
@@ -222,9 +222,22 @@ func goalActionButton(m *model, id, action, targetRevision, glyph, label string)
 	)
 }
 
-func goalDialog(m *model) ggui.Widget {
+func goalDialog(m *model) ggui.Widget { return goalDialogFor(m, "") }
+
+func goalDialogFor(m *model, owner string) ggui.Widget {
+	open := ggui.Bind(func(read ggui.Read) bool {
+		return read.Get(m.overlays.GoalOpen) && read.Get(m.overlays.GoalOwner) == owner
+	}, func(turn ggui.UI, v bool) {
+		switch {
+		case v:
+			turn.Set(m.overlays.GoalOwner, owner)
+			turn.Set(m.overlays.GoalOpen, true)
+		case turn.Peek(m.overlays.GoalOwner) == owner:
+			turn.Set(m.overlays.GoalOpen, false)
+		}
+	})
 	return nameDialog(nameAsk{
-		Open: m.overlays.GoalOpen, Text: m.overlays.GoalText, Err: m.overlays.GoalErr,
+		Open: open, Text: m.overlays.GoalText, Err: m.overlays.GoalErr,
 		Title: T("Edit goal"), Label: T("Goal"), Field: T("Goal objective"), Action: T("Save"),
 		Placeholder: T("Describe the objective to work toward"), Submit: m.submitGoal,
 	})

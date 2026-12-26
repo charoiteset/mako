@@ -554,17 +554,19 @@ func TestASidebarViewsAsideStandsInTheRightPanel(t *testing.T) {
 }
 
 // A window with no right panel for the aside to stand in shows it in a
-// column of the view itself: a layout that has none, and a Space window.
+// column of the view itself: a layout that has none, in the main window or
+// in a Space window whose layout omits details.
 func TestASidebarViewsAsideWithoutARightPanel(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
+	noDetails := `{"version":1,"root":{"id":"window","row":[
+		{"id":"sidebar","block":"mako.sidebar","size":272,"collapsible":true},
+		{"id":"workspace","column":[{"id":"header","block":"mako.header"},{"panes":"main","grow":1}],"grow":1}]}}`
 	withAside := func(m *model) {
 		m.setPlugins([]*protocol.PluginInfo{asidePlugin()})
 		m.openSidebarPage("plugin:fleet/map")
 	}
 	_, p := windowProbe(t, windowView, func(m *model) {
-		withLayout(t, `{"version":1,"root":{"id":"window","row":[
-			{"id":"sidebar","block":"mako.sidebar","size":272,"collapsible":true},
-			{"id":"workspace","column":[{"id":"header","block":"mako.header"},{"panes":"main","grow":1}],"grow":1}]}}`)(m)
+		withLayout(t, noDetails)(m)
 		withAside(m)
 	})
 	if at := findNode(t, p, ggui.RoleText, "Fleet Detail"); at.Origin.X < 1280-asideColumnWidth-1 {
@@ -572,6 +574,7 @@ func TestASidebarViewsAsideWithoutARightPanel(t *testing.T) {
 	}
 
 	m := newModel(config.Default(), "")
+	withLayout(t, noDetails)(m)
 	withAside(m)
 	pg, ok := findSidebarPage(sidebarPluginBlocks(signal.Peek(m.plugins.List)), "plugin:fleet/map")
 	if !ok {
@@ -584,6 +587,6 @@ func TestASidebarViewsAsideWithoutARightPanel(t *testing.T) {
 		ps.Frame()
 	}
 	if at := findNode(t, ps, ggui.RoleText, "Fleet Detail"); at.Origin.X < 900-asideColumnWidth-1 {
-		t.Fatalf("a Space window draws the aside at %v, not in a column at the view's right", at)
+		t.Fatalf("a Space window without details draws the aside at %v, not in a column at the view's right", at)
 	}
 }

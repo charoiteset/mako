@@ -9,6 +9,8 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -50,9 +52,81 @@ func (p spaceSet) shownLayoutName() string {
 	return layoutdoc.DefaultName
 }
 
+// layoutNameOf is the name of the window layout document spaceID uses.
+func (p spaceSet) layoutNameOf(spaceID string) string {
+	if _, sp, ok := spaceIndexInSet(p, spaceID); ok && sp.Layout != "" {
+		return sp.Layout
+	}
+	return layoutdoc.DefaultName
+}
+
 // winSource is what the window draws its layout from: the document's JSON,
 // "" for the built-in default.
 type winSource struct{ body string }
+
+// spaceWinSourceKey keys a Space window's details layout remount on its
+// document name/JSON and active agent-block placements.
+type spaceWinSourceKey struct {
+	name   string
+	body   string
+	agents string
+}
+
+func (m *model) spaceWinSource(spaceID string) spaceWinSourceKey {
+	p := m.spaces()
+	name := p.layoutNameOf(spaceID)
+	body := string(p.WindowLayouts[name])
+	if st := m.layout.stage(); st != nil && st.GetDocument() == name {
+		body = string(st.GetDoc())
+	}
+	var ab string
+	if list := signal.Get(m.layout.AgentBlocks); len(list) > 0 {
+		var b strings.Builder
+		for _, item := range list {
+			b.WriteString(item.GetName())
+			b.WriteByte('\x00')
+			b.WriteString(item.GetDocument())
+			b.WriteByte('\x00')
+			b.WriteString(item.GetParent())
+			b.WriteByte('\x00')
+			b.WriteString(strconv.Itoa(int(item.GetIndex())))
+			b.WriteByte('\x00')
+			b.WriteString(strconv.FormatFloat(item.GetSize(), 'f', -1, 64))
+			b.WriteByte('\n')
+		}
+		ab = b.String()
+	}
+	return spaceWinSourceKey{name: name, body: body, agents: ab}
+}
+
+func (m *model) parseSpaceWinDoc(src spaceWinSourceKey) *layoutdoc.Doc {
+	d := layoutdoc.Default()
+	if src.body != "" {
+		if parsed, err := layoutdoc.Parse([]byte(src.body), m.layout.blocks); err == nil && parsed != nil {
+			d = parsed
+		}
+	}
+	for _, b := range signal.Peek(m.layout.AgentBlocks) {
+		if d.BlockPath(b.GetName()) != nil {
+			continue
+		}
+		if next, err := layoutdoc.Apply(d, []layoutdoc.Op{placeOp(d, b, src.name)}, m.layout.blocks); err == nil {
+			d = next
+		}
+	}
+	return d
+}
+
+func (m *model) spaceWinDoc(spaceID string) *layoutdoc.Doc {
+	return m.parseSpaceWinDoc(m.spaceWinSource(spaceID))
+}
+
+func (m *model) spaceWinDocPeek(sw *spaceWindowState) *layoutdoc.Doc {
+	if sw == nil {
+		return m.layout.peekWinDoc()
+	}
+	return signal.Untrack(func() *layoutdoc.Doc { return m.spaceWinDoc(sw.spaceID) })
+}
 
 // followWindowLayout has the window draw the document of the space shown,
 // or the change of it staged, as either changes. It runs under the app's
