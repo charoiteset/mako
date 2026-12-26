@@ -486,7 +486,7 @@ and `trigger_client_action` tools, governed by the same opt-in check.
   list shows All. It moves as they do: drag it among them, where the session
   started from it then stays, into a pane, or onto a project to start it
   there, where it is listed under the project's name even if no agent is in
-  it yet. Drag a row up or down
+  it yet. The number beside a project counts it too. Drag a row up or down
   (or press Alt+Up or Alt+Down on it) to give the agents your own order,
   which the tabs follow and activity does not change; the sort menu goes
   back to another. Press a number again, with its agent showing, to

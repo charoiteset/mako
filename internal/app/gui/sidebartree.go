@@ -560,7 +560,8 @@ func projectTree(m *model, st sidebarState, i int) ggui.Widget {
 		if sp, ok := m.spaces().spaceOf(i); ok {
 			spColor = sp.color()
 		}
-		tree := treeRows{m: m, space: i, scope: scope, pins: pins, looks: looks, labels: labels, spaceColor: spColor, machine: machine}
+		tree := treeRows{m: m, space: i, scope: scope, pins: pins, looks: looks, labels: labels, spaceColor: spColor, machine: machine,
+			launches: m.launchTargets(m.spaces().spaceID(i), m.ws.layoutKey, allGroups)}
 		var rows []ggui.Widget
 		if pinned := tree.pinnedRows(groups); len(pinned) > 0 {
 			rows = append(rows, widget.Column(append([]ggui.Widget{treeHeading(icon("pin").Size(13), T("Pinned"), nil)}, pinned...)...).Gap(1).Stretch(),
@@ -596,6 +597,7 @@ type treeRows struct {
 	labels     map[string]string
 	spaceColor color.Color
 	machine    string
+	launches   map[string][]launchTarget // the new sessions, by project
 }
 
 // pinned reports whether k is pinned.
@@ -646,8 +648,8 @@ func (t treeRows) project(g sessionGroup) []ggui.Widget {
 	if working(g.Sessions) {
 		title = append(title, workingDot())
 	}
-	if len(g.Sessions) > 0 {
-		title = append(title, kindBadges(g.Sessions))
+	if launches := t.launches[g.Key]; len(g.Sessions)+len(launches) > 0 {
+		title = append(title, kindBadges(g.Sessions, launches))
 	}
 	btn := ui.ButtonWith(widget.Row(title...).Gap(6).Align(widget.AlignCenter), func(ggui.UI) { m.pickScope(key) }).
 		Ghost().Pad(6, 8, 6, 4).Radius(7).Name(name)
@@ -716,7 +718,7 @@ func (t treeRows) folder(g sessionGroup, j int, r projectRoot, last bool) ggui.W
 	if working(in) {
 		title = append(title, workingDot())
 	}
-	title = append(title, widget.Text(fmt.Sprint(len(in))).Size(12).Color(skin.ExtraMuted).NoWrap())
+	title = append(title, widget.Text(fmt.Sprint(len(in)+launchesIn(t.launches[g.Key], r))).Size(12).Color(skin.ExtraMuted).NoWrap())
 	btn := ui.ButtonWith(widget.Row(title...).Gap(6).Align(widget.AlignCenter), func(ggui.UI) { m.pickScope(key) }).
 		Ghost().Pad(5, 8, 5, 6).Radius(7).Name("#" + label)
 	row := t.selectedRow(widget.Row(
@@ -774,7 +776,7 @@ func (t treeRows) pinnedRows(groups []sessionGroup) []ggui.Widget {
 		if working(sessions) {
 			row = append(row, workingDot())
 		}
-		row = append(row, widget.Text(fmt.Sprint(len(sessions))).Size(12).Color(skin.ExtraMuted).NoWrap())
+		row = append(row, widget.Text(fmt.Sprint(len(sessions)+launchesIn(t.launches[g.Key], r))).Size(12).Color(skin.ExtraMuted).NoWrap())
 		label := parent + " / " + name
 		btn := ui.ButtonWith(widget.Row(row...).Gap(8).Align(widget.AlignCenter), func(ggui.UI) { m.pickScope(k) }).
 			Ghost().Pad(6, 8).Radius(7).Name(label)
