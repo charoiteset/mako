@@ -68,17 +68,41 @@ func (m *model) dotFor(id string) func() dotState {
 }
 
 // inView reports whether the user can see a session now: the tab a pane
-// shows, in the focused window, not covered by a sidebar page such as Needs You.
+// shows, in a focused window (main, Space window, or detached pane), not
+// covered by a sidebar page such as Needs You.
 func (m *model) inView(id string) bool {
-	if m.window != nil && !signal.Peek(m.window.Focused()) {
-		return false
+	detached := signal.Peek(m.layout.DetachedPanes)
+	if (m.window == nil || signal.Peek(m.window.Focused())) && m.chrome.peekSidebarPage() == "" && m.settings.onWorkspace() {
+		if vis := visibleLayoutNode(m.layout.peekTree(), detached, m.ws.layoutKey); vis != nil {
+			for _, g := range vis.groups() {
+				if g.Active == id {
+					return true
+				}
+			}
+		}
 	}
-	if m.chrome.peekSidebarPage() != "" {
-		return false
+	for _, sw := range m.layout.spaceWindows {
+		if sw == nil || (sw.win != nil && !signal.Peek(sw.win.Focused())) {
+			continue
+		}
+		if sw.sidebarPage != nil && signal.Peek(sw.sidebarPage) != "" {
+			continue
+		}
+		key := sw.peekLayoutKey()
+		if vis := visibleLayoutNode(m.peekLayoutForKey(key), detached, key); vis != nil {
+			for _, g := range vis.groups() {
+				if g.Active == id {
+					return true
+				}
+			}
+		}
 	}
-	for _, g := range m.layout.peekTree().groups() {
-		if g.Active == id {
-			return m.settings.onWorkspace()
+	for ref, pw := range m.layout.paneWindows {
+		if pw == nil || (pw.win != nil && !signal.Peek(pw.win.Focused())) {
+			continue
+		}
+		if g := m.peekLayoutForKey(ref.Key).group(ref.GroupID); g != nil && g.Active == id {
+			return true
 		}
 	}
 	return false
@@ -412,6 +436,8 @@ func followAttention(m *model) {
 		m.layout.tree()
 		read.Get(m.settings.Page)
 		m.chrome.sidebarPage()
+		read.Get(m.layout.SpaceWindows)
+		read.Get(m.layout.DetachedPanes)
 		if m.window != nil {
 			read.Get(m.window.Focused())
 		}
