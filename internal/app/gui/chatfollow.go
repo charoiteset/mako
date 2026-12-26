@@ -30,6 +30,11 @@ type latestKeeper struct {
 	painted bool
 	shown   bool      // painted at all, so back is known
 	movedAt time.Time // when they last moved
+	// sawScroll / lastTrackpad distinguish precise trackpad nudges from
+	// discrete mouse-wheel notches or programmatic jumps: only a trackpad
+	// nudge snaps back when less than followSnap from the end.
+	sawScroll    bool
+	lastTrackpad bool
 	// moving is whether an animated scroll is under way, and end the
 	// feed's end before it began.
 	moving bool
@@ -45,20 +50,39 @@ const followPause = 250 * time.Millisecond
 // foot for as long as the agent is at a long call.
 const followSnap = 48
 
+// HandlePointerWithin observes scrolls over the feed without consuming them so
+// latestKeeper knows whether the latest move came from a trackpad gesture and
+// releases any explicit find/jump anchor once the reader scrolls.
+func (k *latestKeeper) HandlePointerWithin(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerScroll {
+		k.sawScroll = true
+		k.lastTrackpad = ev.ScrollPixels
+		if k.find != nil {
+			k.find.pinned = false
+		}
+	}
+	return false
+}
+
 // Layout runs inside the scroll's, whose offset is still the one the reader
 // left it at.
 func (k *latestKeeper) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if k.painted {
 		k.painted = false
 		if by := k.scroll.Offset() - k.offset; by != 0 {
+			if !k.sawScroll {
+				k.lastTrackpad = false
+			}
 			k.back = max(k.back-by, 0)
 			k.movedAt = ggui.FrameTime()
 		}
+		k.sawScroll = false
 	}
 	return ggui.MeasureWidget(k.child, c, env)
 }
 
 func (k *latestKeeper) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.HitWithin(r, k)
 	dst.Paint(k.child, r)
 	if !dst.TakesInput() {
 		return
@@ -76,8 +100,17 @@ func (k *latestKeeper) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		k.back = 0
 	}
 	k.moving, k.end = false, k.scroll.MaxOffset()
+	if short <= 0.5 {
+		k.lastTrackpad = false
+		if k.find != nil && k.find.pending == nil {
+			k.find.pinned = false
+		}
+		return
+	}
 	grown := short > k.back+0.5
-	if short <= 0.5 || !grown && short >= followSnap || k.back >= toLatestFar || k.find != nil && k.find.pending != nil {
+	canSnap := k.lastTrackpad && short < followSnap
+	pinned := k.find != nil && (k.find.pending != nil || k.find.pinned)
+	if !grown && !canSnap || k.back >= toLatestFar || pinned {
 		return
 	}
 	if until := k.movedAt.Add(followPause); k.back > 0 && ggui.FrameTime().Before(until) {

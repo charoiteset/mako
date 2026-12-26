@@ -487,6 +487,7 @@ type chatFinder struct {
 	cur     int
 
 	pending *chatMatch // scrolled to, to select once its turn is painted
+	pinned  bool       // explicit navigation; keep anchored until reader scrolls or returns to latest
 	tries   int
 	marks   map[string]rowMark // where each turn was last painted
 	serial  int                // counts the paints of the feed
@@ -531,7 +532,7 @@ func (c *chatFinder) run(needle string, forward bool) findPlace {
 	if c.toolHit != nil {
 		signal.Set(c.toolHit, m)
 	}
-	c.pending, c.tries = &m, 0
+	c.pending, c.pinned, c.tries = &m, true, 0
 	c.scroll.JumpToKey(m.key)
 	// Counted from the latest, as the terminal's find counts.
 	return findPlace{At: len(matches) - c.cur, Count: len(matches)}
@@ -542,7 +543,7 @@ func (c *chatFinder) run(needle string, forward bool) findPlace {
 func (c *chatFinder) show(needle, key string) {
 	c.query, c.needle, c.matches = needle, needle, chatMatches(signal.Peek(c.turns), needle)
 	c.cur = max(slices.IndexFunc(c.matches, func(m chatMatch) bool { return m.key == key }), 0)
-	c.pending, c.tries = &chatMatch{key: key}, 0
+	c.pending, c.pinned, c.tries = &chatMatch{key: key}, true, 0
 	c.scroll.JumpToKey(key)
 }
 
@@ -556,6 +557,7 @@ func (c *chatFinder) end() {
 // jumpTo takes the feed to the turn key, its top at the top.
 // ScrollController.JumpToKey converges across virtualized frames on its own.
 func (c *chatFinder) jumpTo(key string) {
+	c.pinned = true
 	c.scroll.JumpToKey(key)
 }
 
@@ -578,6 +580,7 @@ func (c *chatFinder) painted(dst *ggui.Canvas) {
 	if mk, ok := c.marks[p.key]; ok && mk.serial == c.serial {
 		if at, ok := c.area.Find(c.needle, mk.at.Origin.Y, p.n); ok {
 			c.pending = nil
+			c.pinned = true
 			const room = 24 // around the match, so it is not at the window's edge
 			dst.RequestReveal(ggui.Rct(at.Origin.Sub(ggui.Pt(room, room)), ggui.Sz(at.Size.W+2*room, at.Size.H+2*room)))
 			return

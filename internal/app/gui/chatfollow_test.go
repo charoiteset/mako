@@ -176,6 +176,58 @@ func TestSlowScrollLeavesTheLatest(t *testing.T) {
 	}
 }
 
+// Slow discrete mouse-wheel notches (e.g. macOS 40px per notch, below
+// followSnap) must not snap back to the bottom between notches.
+func TestSlowMouseWheelLeavesTheLatest(t *testing.T) {
+	c := newFollowedChat(t, 1)
+	scroll := &widget.ScrollController{}
+	p := ggui.NewWindowProbe(func() ggui.Widget { return c.feed(scroll) }, ggui.Sz(900, 700))
+	defer p.Close()
+	settleChat(p)
+	for range 10 {
+		p.Wheel(ggui.Pt(450, 300), ggui.Pt(0, 1), 40)
+		p.Step(700 * time.Millisecond)
+	}
+	if d := behind(scroll); d < 300 {
+		t.Fatalf("slow mouse-wheel notches stayed %.1f from end, want >= 300", d)
+	}
+}
+
+// Explicit find navigation landing within followSnap of the end stays
+// anchored after followPause and through new messages until the reader scrolls.
+func TestFindNearEndDoesNotSnapAway(t *testing.T) {
+	c := newFollowedChat(t, 1)
+	scroll := &widget.ScrollController{}
+	finder := &chatFinder{scroll: scroll, marks: map[string]rowMark{}}
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		_, turns := conversationTurns(c.state, false)
+		_, feed := chatFeed(c.m, "s", c.state, turns, widget.EmptyBox(), scroll, finder)
+		return c.m.themed(feed)
+	}, ggui.Sz(900, 700))
+	defer p.Close()
+	settleChat(p)
+
+	// Simulate find revealing a match 40px from the bottom (inside followSnap).
+	finder.pinned = true
+	scroll.JumpTo(scroll.MaxOffset() - 40)
+	settleChat(p)
+	if d := behind(scroll); d < 35 {
+		t.Fatalf("find match near end snapped to %.1f from end, want ~40", d)
+	}
+	// New messages arriving should also leave the pinned find target in place.
+	c.grow(2)
+	settleChat(p)
+	if d := behind(scroll); d < 35 {
+		t.Fatalf("find match near end moved to %.1f from end after growth", d)
+	}
+	// Once the reader scrolls back to the end, normal following resumes.
+	p.Trackpad(ggui.Pt(450, 300), ggui.Pt(0, -1000))
+	settleChat(p)
+	if d := behind(scroll); d > 0.5 {
+		t.Fatalf("after scrolling to end: %.1f from end", d)
+	}
+}
+
 // Coming back to the window takes a chat scrolled back to its latest
 // message with the setting on, and leaves it with the setting off.
 func TestReturnToLatestSetting(t *testing.T) {
