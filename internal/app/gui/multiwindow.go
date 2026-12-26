@@ -1016,8 +1016,9 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 		Resizable: true,
 	}, func() ggui.Widget {
 		w := ggui.CurrentWindow()
-		win = w
+		win, pw.win = w, w
 		m.windows.register(w)
+		followSeen(m, w, func() { m.layoutForKey(ref.Key) })
 		title := ggui.Derived(func(read ggui.Read) string { return m.paneWindowTitleReactive(ref) })
 		signal.Watch(title, func(t string) { w.SetTitle(t) })
 		exists := ggui.Derived(func(read ggui.Read) bool { return m.layoutForKey(ref.Key).group(ref.GroupID) != nil })
@@ -1397,6 +1398,10 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 		w := ggui.CurrentWindow()
 		sw.win = w
 		m.windows.register(w)
+		followSeen(m, w, func() {
+			m.layoutForKey(sw.layoutKey())
+			signal.Get(sw.sidebarPage)
+		})
 		hEsc := w.Shortcut("escape", func() {
 			if m.pendingKeySequenceFor(spaceID) != "" {
 				m.cancelPendingKeySequenceFor(spaceID)

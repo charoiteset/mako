@@ -68,8 +68,36 @@ func (m *model) dotFor(id string) func() dotState {
 }
 
 // inView reports whether the user can see a session now: the tab a pane
-// shows, in the focused window, not covered by a sidebar page such as Needs You.
+// shows, in the focused window, the main one, a Space window or a detached
+// pane's, not covered by a sidebar page such as Needs You.
 func (m *model) inView(id string) bool {
+	return m.inMainView(id) || m.inSecondaryView(id)
+}
+
+// inSecondaryView is inView of the Space windows and the detached panes.
+func (m *model) inSecondaryView(id string) bool {
+	for _, sw := range m.layout.spaceWindows {
+		if sw == nil || sw.win == nil || !signal.Peek(sw.win.Focused()) || signal.Peek(sw.sidebarPage) != "" {
+			continue
+		}
+		key := sw.peekLayoutKey()
+		shown := visibleLayoutNode(m.peekLayoutForKey(key), signal.Peek(m.layout.DetachedPanes), key)
+		if shown != nil && slices.ContainsFunc(shown.groups(), func(g *tabGroup) bool { return g.Active == id }) {
+			return true
+		}
+	}
+	for ref, pw := range m.layout.paneWindows {
+		if pw == nil || pw.win == nil || !signal.Peek(pw.win.Focused()) {
+			continue
+		}
+		if g := m.peekLayoutForKey(ref.Key).group(ref.GroupID); g != nil && g.Active == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *model) inMainView(id string) bool {
 	if m.window != nil && !signal.Peek(m.window.Focused()) {
 		return false
 	}
@@ -431,6 +459,19 @@ func followAttention(m *model) {
 		}
 		m.setBadge(label)
 		m.setTrayTitle(label)
+		return nil
+	})
+}
+
+// followSeen clears the marks of what w, a secondary window, shows as it is
+// focused or shows something else, which reads follows besides the panes: it
+// runs under the window's owner.
+func followSeen(m *model, w *ggui.Window, reads func()) {
+	signal.Effect(func(read ggui.Read) ggui.Cleanup {
+		read.Get(w.Focused())
+		read.Get(m.layout.DetachedPanes)
+		reads()
+		signal.UntrackDo(func() { m.seen() })
 		return nil
 	})
 }

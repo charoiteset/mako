@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -236,11 +237,130 @@ func TestATimedRowFillStepsWithoutRepainting(t *testing.T) {
 	}
 }
 
+// Rows told of at different times step together: the window paints one frame
+// for all of them.
+func TestTimedRowFillsStepTogether(t *testing.T) {
+	m := newShortcutsTestModel(t)
+	m.sessions.advanceMinute(ggui.ClockTime())
+	var rows []*protocol.SessionInfo
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			var w []ggui.Widget
+			for _, s := range signal.Get(m.sessions.Sessions) {
+				w = append(w, rowProgress(m, s.GetId(), widget.EmptyBox().Size(200, 40)))
+			}
+			return widget.Column(w...)
+		})
+	}, ggui.Sz(200, 200))
+	defer p.Close()
+	for _, id := range []string{"a", "b", "c", "d"} {
+		s := timedSession(ggui.ClockTime(), 10*time.Minute)
+		s.Id = id
+		rows = append(rows, s)
+		m.sessions.noteJobs(rows, ggui.ClockTime())
+		signal.Set(m.sessions.Sessions, slices.Clone(rows))
+		for range 30 {
+			p.Step(16 * time.Millisecond)
+		}
+	}
+	if n := len(p.Idle(16*time.Millisecond, 20*time.Second)); n < 9 || n > 12 {
+		t.Fatalf("%d frames in 20s for %d rows, want one for each of 10 steps", n, len(rows))
+	}
+}
+
+// A finished agent looked at in a Space window or in a detached pane's, while
+// the main window is not focused, has a plain row, and a notice after that
+// does not fill it again.
+func TestAFinishedRowIsSeenInOtherWindows(t *testing.T) {
+	for _, in := range []string{"space window", "detached pane"} {
+		t.Run(in, func(t *testing.T) {
+			now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+			m := newShortcutsTestModel(t)
+			blank := func() ggui.Widget { return widget.EmptyBox() }
+			main := ggui.NewWindowProbe(blank, ggui.Sz(100, 100))
+			defer main.Close()
+			main.SetFocused(false)
+			signal.Set(m.Spaces, spaceList{Spaces: []space{{ID: "sp-other", Name: "Other", Projects: []string{dirKey("n1", "/w/app")}}}})
+			key := layoutKey("sp-other", "")
+			m.editLayoutForKey(key, func(root *layoutNode) int {
+				g := root.groups()[0]
+				g.insert("ant000000", 0)
+				g.Active = "ant000000"
+				return g.ID
+			})
+			ref := paneRef{Key: key, GroupID: m.peekLayoutForKey(key).groups()[0].ID}
+			var other *ggui.WindowProbe
+			if in == "space window" {
+				sw := m.openSpaceWindow("sp-other")
+				other = ggui.NewWindowProbe(func() ggui.Widget {
+					sw.win = ggui.CurrentWindow()
+					followSeen(m, sw.win, func() { signal.Get(sw.sidebarPage) })
+					return blank()
+				}, ggui.Sz(100, 100))
+			} else {
+				m.popoutPane(ref)
+				other = ggui.NewWindowProbe(func() ggui.Widget {
+					w := ggui.CurrentWindow()
+					m.layout.paneWindows[ref] = &paneWindow{win: w}
+					followSeen(m, w, func() { m.layoutForKey(key) })
+					return blank()
+				}, ggui.Sz(100, 100))
+			}
+			defer other.Close()
+			m.window = main.Window()
+			other.SetFocused(false)
+			other.Step(16 * time.Millisecond)
+
+			s := &protocol.SessionInfo{Id: "ant000000", NodeId: "n1", Agent: "claude", Project: "/w/app", State: protocol.StateRunning, Status: protocol.AgentDone,
+				StateSeq: 2, AttentionSeq: 2, JobProgress: &protocol.JobProgress{Done: 4, Total: 4, At: protocol.Time(now)}}
+			poll := func() {
+				next := []*protocol.SessionInfo{proto.CloneOf(s)}
+				m.noteStatus(next)
+				m.sessions.noteJobs(next, now)
+				signal.Set(m.sessions.Sessions, next)
+			}
+			var shown float64
+			prev := rowFillPainted
+			rowFillPainted = func(_ string, share float64) { shown = share }
+			t.Cleanup(func() { rowFillPainted = prev })
+			share := func() float64 {
+				p := ggui.ProbeBuilder(func() ggui.Widget { return rowProgress(m, "ant000000", widget.EmptyBox().Size(200, 40)) }, ggui.Sz(200, 40))
+				defer p.Close()
+				p.Frame()
+				return shown
+			}
+			poll()
+			if got := share(); got != 1 {
+				t.Fatalf("not looked at, the row is at %v, want full", got)
+			}
+			other.SetFocused(true)
+			other.Step(16 * time.Millisecond)
+			if got := share(); got != 0 {
+				t.Fatalf("looked at, the row is at %v, want plain", got)
+			}
+			s.SeenSeq = 2
+			poll()
+			other.SetFocused(false)
+			other.Step(16 * time.Millisecond)
+			s.AttentionSeq = 3 // a plugin's notice
+			poll()
+			if !m.sessions.peekUnread()["ant000000"] {
+				t.Fatal("the notice is not unread")
+			}
+			if got := share(); got != 0 {
+				t.Fatalf("a notice filled the row again, to %v", got)
+			}
+		})
+	}
+}
+
 // The setting that turns the fill off turns the time left off with it, and a
 // Space window's rows show both too.
 func TestTheTimeLeftFollowsTheSetting(t *testing.T) {
 	useEnglish(t)
 	m := newShortcutsTestModel(t)
+	// A window sets the language of the settings, the system's by default.
+	signal.Update(m.Prefs, func(p prefs) prefs { p.Language = "en"; return p })
 	s := timedSession(time.Now(), 10*time.Minute)
 	m.sessions.noteJobs([]*protocol.SessionInfo{s}, time.Now())
 	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{s})

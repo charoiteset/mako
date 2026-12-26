@@ -65,12 +65,25 @@ func (c jobClock) read(now time.Time) time.Duration {
 	return c.worked + max(now.Sub(c.seen), 0)
 }
 
+// stepped is read as of the last step of the fill, which all rows take at
+// once, so that the window paints one frame for them all.
+func (c jobClock) stepped(now time.Time) time.Duration {
+	if !c.running {
+		return c.worked
+	}
+	return max(c.worked+now.Truncate(rowCreepEvery).Sub(c.seen), 0)
+}
+
 // noteJobs sets the clocks of the jobs of next, the sessions of a poll. A
 // daemon tells the work in whole minutes, so a clock already past it stays.
 func (s *sessionViewState) noteJobs(next []*protocol.SessionInfo, now time.Time) {
-	clocks := map[string]jobClock{}
+	clocks, seen := map[string]jobClock{}, map[string]time.Time{}
 	for _, info := range next {
 		p := info.GetJobProgress()
+		if id, at := info.GetId(), protocol.TimeOf(p.GetAt()); p.GetTotal() > 0 && p.GetDone() >= p.GetTotal() &&
+			(s.jobSeen(id, at) || !protocol.AtWork(info.GetStatus()) && !s.peekUnread()[id]) {
+			seen[id] = at
+		}
 		if p.GetLeftMs() <= 0 {
 			continue
 		}
@@ -81,7 +94,14 @@ func (s *sessionViewState) noteJobs(next []*protocol.SessionInfo, now time.Time)
 		}
 		clocks[info.GetId()] = c
 	}
-	s.jobClocks = clocks
+	s.jobClocks, s.jobsSeen = clocks, seen
+}
+
+// jobSeen reports whether the user has looked at session id since it finished
+// the job it told of at at: a notice after that does not fill its row again.
+func (s *sessionViewState) jobSeen(id string, at time.Time) bool {
+	seen, ok := s.jobsSeen[id]
+	return ok && seen.Equal(at)
 }
 
 // jobWorked is how long session id's agent has been at work since it last
@@ -108,9 +128,8 @@ func jobShare(s *protocol.SessionInfo, unread bool, worked time.Duration, now ti
 	}
 	// Between reports it goes on toward the end the agent expects, ever
 	// slower, so that it neither stands still nor says done before the agent.
-	// It moves in steps, so that a frame painted between two moves nothing.
 	if left := p.GetLeftMs(); left > 0 {
-		share += (1 - share) * rowCreep * (1 - math.Exp(-float64(worked.Truncate(rowCreepEvery).Milliseconds())/float64(left)))
+		share += (1 - share) * rowCreep * (1 - math.Exp(-float64(worked.Milliseconds())/float64(left)))
 	}
 	return share
 }
@@ -173,11 +192,13 @@ func rowProgress(m *model, id string, child ggui.Widget) ggui.Widget {
 	m.sessions.isUnread(id) // and to the user looking at the agent, which clears a full one
 	return surface.Widget(&rowFill{child: child, id: id, fill: rowFillColor(p.Color), share: func() rowShare {
 		s, _ := m.session(id)
-		now, worked := m.sessions.peekMinute(), m.sessions.jobWorked(id)
-		share := rowShare{Of: jobShare(s, m.sessions.peekUnread()[id], worked, now)}
+		now, clock := m.sessions.peekMinute(), ggui.ClockTime()
+		at := protocol.TimeOf(s.GetJobProgress().GetAt())
+		unread := m.sessions.peekUnread()[id] && !m.sessions.jobSeen(id, at)
+		// It moves in steps, so that a frame painted between two moves nothing.
+		share := rowShare{Of: jobShare(s, unread, m.sessions.jobClocks[id].stepped(clock), now)}
 		if jobTimed(s, now) {
-			share.Creeps = protocol.TimeOf(s.GetJobProgress().GetAt())
-			share.Next = rowCreepEvery - worked%rowCreepEvery
+			share.Creeps, share.Next = at, clock.Truncate(rowCreepEvery).Add(rowCreepEvery)
 		}
 		return share
 	}})
@@ -187,9 +208,8 @@ func rowProgress(m *model, id string, child ggui.Widget) ggui.Widget {
 type rowShare struct {
 	Of float64
 	// Creeps is the report the fill creeps on from, zero when it stands, and
-	// Next how long until its next step.
-	Creeps time.Time
-	Next   time.Duration
+	// Next when its next step is.
+	Creeps, Next time.Time
 }
 
 // rowFillPrefs is what the user set of the fill.
@@ -262,7 +282,7 @@ func (f *rowFill) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (f *rowFill) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	to, at, glide := f.share(), ggui.Anchor{ID: rowFillID{f.id}}, f.motion
 	if !to.Creeps.IsZero() {
-		ggui.WakeAt(ggui.FrameTime().Add(to.Next))
+		ggui.WakeAt(to.Next)
 		// A step of the creep is too small to need a glide, and one each
 		// time would paint a dozen frames for it.
 		if from, ok := dst.Retained(at, rowCreepSlot); ok && from.Equal(to.Creeps) && !f.gliding(dst, at) {
