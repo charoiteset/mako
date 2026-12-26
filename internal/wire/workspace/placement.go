@@ -203,6 +203,45 @@ func SessionSection(projs []*protocol.ProjectEntry, s *protocol.SessionInfo) str
 	return impKey
 }
 
+// HasOwnerRuleBefore reports whether any space at index < limit has an owner
+// rule that could match section sec (non-empty Owners and sec not Hidden).
+func (p Placement) HasOwnerRuleBefore(limit int, sec string) bool {
+	if limit > len(p.Spaces) {
+		limit = len(p.Spaces)
+	}
+	for i := 0; i < limit; i++ {
+		sp := p.Spaces[i]
+		if len(sp.Owners) > 0 && !slices.Contains(sp.Hidden, sec) {
+			return true
+		}
+	}
+	return false
+}
+
+// ProjectSectionOwners returns the owners declared on the roots of project
+// sec in projs, plus any non-empty extra owners, without scanning sessions.
+func ProjectSectionOwners(projs []*protocol.ProjectEntry, sec string, extra ...string) []string {
+	var owners []string
+	add := func(o string) {
+		if o != "" && !slices.Contains(owners, o) {
+			owners = append(owners, o)
+		}
+	}
+	for _, p := range projs {
+		if p.GetId() != sec {
+			continue
+		}
+		for _, r := range Roots(p) {
+			add(r.GetOwner().GetValue())
+		}
+		break
+	}
+	for _, o := range extra {
+		add(o)
+	}
+	return owners
+}
+
 // SectionOwners are the owners of the repositories of each section, by its
 // ID: those of the roots of projs, and of sessions.
 func SectionOwners(projs []*protocol.ProjectEntry, sessions []*protocol.SessionInfo) map[string][]string {

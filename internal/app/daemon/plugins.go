@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
@@ -637,13 +639,98 @@ func (d *Daemon) spaceForSession(st *protocol.WorkspaceState, info *protocol.Ses
 	if st == nil || info == nil {
 		return "", "", workspace.ByDefault
 	}
-	// The list has the session's parent, and the owner of its repository.
-	sessions := d.allSessions()
-	if i := slices.IndexFunc(sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == info.GetId() }); i >= 0 {
-		info = sessions[i]
+	places := workspace.PlacementOf(st)
+	if len(places.Spaces) == 0 {
+		return "", "", workspace.ByDefault
 	}
-	sp, why := workspace.SpaceOfSession(st, sessions, info)
+	info = d.enrichSessionForPlacement(info)
+	if i, ok := d.keptSpaceForSession(places, places.Kept(), info); ok {
+		sp := st.GetSpaces()[places.Spaces[i].ID]
+		return sp.GetId(), sp.GetName().GetValue(), workspace.ByKeeping
+	}
+	projs := workspace.Projects(st)
+	sec := workspace.SessionSection(projs, info)
+	sp, why := d.resolveSectionSpace(st, places, projs, sec, info.GetOwner())
 	return sp.GetId(), sp.GetName().GetValue(), why
+}
+
+// enrichSessionForPlacement fills info's git head metadata (repo/remote/owner)
+// and local parent link in O(1) without scanning every saved session.
+func (d *Daemon) enrichSessionForPlacement(info *protocol.SessionInfo) *protocol.SessionInfo {
+	if info == nil {
+		return nil
+	}
+	cp := proto.Clone(info).(*protocol.SessionInfo)
+	if id := cp.GetId(); id != "" {
+		if rec, ok := d.storeSessions().Get(id); ok && rec != nil {
+			cp.ParentSessionId = rec.Def.ParentID
+			cp.ParentNodeId = rec.Def.ParentNodeID
+		} else if rp, ok := d.storeSessions().RunPersist(id); ok {
+			cp.ParentSessionId = rp.Launch.ParentID
+			cp.ParentNodeId = rp.Launch.ParentNodeID
+		}
+	}
+	d.withHead(cp)
+	return cp
+}
+
+// keptSpaceForSession resolves a session's ByKeeping space in O(depth) for
+// local ancestry, falling back to allSessions only when an ancestor link
+// crosses to a remote node.
+func (d *Daemon) keptSpaceForSession(places workspace.Placement, kept workspace.KeptSessions, info *protocol.SessionInfo) (int, bool) {
+	if len(kept) == 0 {
+		return -1, false
+	}
+	if i, ok := kept[workspace.KeyOf(info)]; ok {
+		return i, true
+	}
+	localNode := d.config().NodeID
+	if info.GetNodeId() != "" && info.GetNodeId() != localNode && info.GetParentSessionId() == "" {
+		return kept.Space(workspace.KeyOf(info), workspace.ParentsOf(d.allSessions()))
+	}
+	seen := map[string]bool{workspace.KeyOf(info): true}
+	curNode, curParent := cmp.Or(info.GetParentNodeId(), info.GetNodeId()), info.GetParentSessionId()
+	for curParent != "" {
+		key := workspace.SessionKey(curNode, curParent)
+		if seen[key] {
+			return -1, false
+		}
+		seen[key] = true
+		if i, ok := kept[key]; ok {
+			return i, true
+		}
+		if curNode != "" && curNode != localNode {
+			return kept.Space(workspace.KeyOf(info), workspace.ParentsOf(d.allSessions()))
+		}
+		if rec, ok := d.storeSessions().Get(curParent); ok && rec != nil {
+			curNode, curParent = cmp.Or(rec.Def.ParentNodeID, localNode), rec.Def.ParentID
+		} else if rp, ok := d.storeSessions().RunPersist(curParent); ok {
+			curNode, curParent = cmp.Or(rp.Launch.ParentNodeID, localNode), rp.Launch.ParentID
+		} else {
+			return -1, false
+		}
+	}
+	return -1, false
+}
+
+// resolveSectionSpace places sec in its space without scanning saved sessions
+// whenever explicit project placement, absence of owner rules, or project root
+// + caller owner metadata already determines the winning space.
+func (d *Daemon) resolveSectionSpace(st *protocol.WorkspaceState, places workspace.Placement, projs []*protocol.ProjectEntry, sec, owner string) (*protocol.SpaceEntry, workspace.Reason) {
+	if len(places.Spaces) == 0 {
+		return nil, workspace.ByDefault
+	}
+	if i, why := places.Section(sec, nil); why == workspace.ByProject {
+		return st.GetSpaces()[places.Spaces[i].ID], workspace.ByProject
+	}
+	if !places.HasOwnerRuleBefore(len(places.Spaces), sec) {
+		return st.GetSpaces()[places.Spaces[places.Fallback()].ID], workspace.ByDefault
+	}
+	known := workspace.ProjectSectionOwners(projs, sec, owner)
+	if i, why := places.Section(sec, known); why == workspace.ByOwner && !places.HasOwnerRuleBefore(i, sec) {
+		return st.GetSpaces()[places.Spaces[i].ID], workspace.ByOwner
+	}
+	return workspace.SpaceOfSection(st, d.allSessions(), sec, owner)
 }
 
 // allSessions are this node's sessions and those of the nodes it reaches,
@@ -670,7 +757,11 @@ func (d *Daemon) spaceForSection(st *protocol.WorkspaceState, sec, owner string)
 	if st == nil || sec == "" {
 		return "", ""
 	}
-	sp, why := workspace.SpaceOfSection(st, d.allSessions(), sec, owner)
+	places := workspace.PlacementOf(st)
+	if len(places.Spaces) == 0 {
+		return "", ""
+	}
+	sp, why := d.resolveSectionSpace(st, places, workspace.Projects(st), sec, owner)
 	if why == workspace.ByDefault {
 		return "", ""
 	}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -1389,5 +1390,147 @@ func TestSpaceOfASessionSpawnedAcrossNodes(t *testing.T) {
 			id, _, why := c.d.spaceForSession(c.d.workspace.get(false).GetState(), s.Info())
 			return id == "sp2" && why == workspace.ByKeeping
 		})
+	}
+}
+
+// Fast-path space resolution matches full placement across ByKeeping,
+// ByProject, ByOwner, and ByDefault without scanning saved sessions,
+// ByDefault instructions do not promise same-space placement over owner rules,
+// and mako-msg list preserves the space field when round-tripped via agentcli.
+func TestSpaceScopeFastPathsAndAgentCLISpaceParity(t *testing.T) {
+	d := meshDaemon(t, "a")
+	nodeID := d.config().NodeID
+	owned := t.TempDir()
+	moved := t.TempDir()
+	loose := t.TempDir()
+
+	// Seed 200 saved sessions to exercise the non-trivial store path.
+	for i := range 200 {
+		var rec sessionstore.Record
+		rec.ID = "saved-" + string(rune('0'+(i/100)%10)) + string(rune('0'+(i/10)%10)) + string(rune('0'+i%10))
+		rec.Def.Request = &protocol.OpenSession{Project: loose}
+		rec.Def.Agent = "claude"
+		seedTestRecord(t, d, rec)
+	}
+
+	addAt := func(id, dir string) *session.Session {
+		t.Helper()
+		s, err := session.Start(session.Spec{
+			ID: id, NodeID: nodeID, Agent: "claude", Project: dir,
+			Command: []string{"sh", "-c", "sleep 30"}, Cols: 40, Rows: 6,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		d.sessions.add(s)
+		var rec sessionstore.Record
+		rec.ID = id
+		rec.Def.Request = &protocol.OpenSession{Project: dir}
+		rec.Def.Agent = "claude"
+		seedTestRecord(t, d, rec)
+		return s
+	}
+	lead := addAt("lead", loose)
+	child := addAt("child", loose)
+	rec := mustTestRecord(t, d, "child")
+	rec.Def.ParentID, rec.Def.ParentNodeID = "lead", nodeID
+	seedTestRecord(t, d, *rec)
+	sOwned := addAt("s-owned", owned)
+	sMoved := addAt("s-moved", moved)
+	sLoose := addAt("s-loose", loose)
+
+	d.workspace.edit(&protocol.WorkspaceState{
+		DefaultSpace: &protocol.StringReg{Value: "hub"},
+		Projects: map[string]*protocol.ProjectEntry{
+			"p-owned": {
+				CreatedAt: mark(),
+				Roots: map[string]*protocol.ProjectRootEntry{
+					"r1": {
+						CreatedAt: mark(),
+						Owner:     &protocol.StringReg{Value: "github.com/acme"},
+						Locations: map[string]*protocol.ElementMeta{workspace.LocationKey(nodeID, owned): {AddedAt: mark()}},
+					},
+				},
+			},
+			"p-moved": {
+				CreatedAt: mark(),
+				Roots: map[string]*protocol.ProjectRootEntry{
+					"r1": {
+						CreatedAt: mark(),
+						Locations: map[string]*protocol.ElementMeta{workspace.LocationKey(nodeID, moved): {AddedAt: mark()}},
+					},
+				},
+			},
+		},
+		Spaces: map[string]*protocol.SpaceEntry{
+			"hub":  {CreatedAt: mark(), Name: &protocol.StringReg{Value: "Hub"}},
+			"work": {CreatedAt: mark(), Name: &protocol.StringReg{Value: "Work"}, Owners: map[string]*protocol.ElementMeta{"github.com/acme": {AddedAt: mark()}}},
+			"past": {CreatedAt: mark(), Name: &protocol.StringReg{Value: "Past"}, Projects: map[string]*protocol.ElementMeta{"p-moved": {AddedAt: mark()}}},
+			"kept": {CreatedAt: mark(), Name: &protocol.StringReg{Value: "Kept"}, Sessions: map[string]*protocol.ElementMeta{workspace.SessionKey(nodeID, "lead"): {AddedAt: mark()}}},
+		},
+	})
+
+	st := d.workspace.get(false).GetState()
+	all := d.allSessions()
+	for _, s := range []*session.Session{lead, child, sOwned, sMoved, sLoose} {
+		gotID, _, gotWhy := d.spaceForSession(st, s.Info())
+		fullInfo := s.Info()
+		if i := slices.IndexFunc(all, func(x *protocol.SessionInfo) bool { return x.GetId() == s.ID() }); i >= 0 {
+			fullInfo = all[i]
+		}
+		wantSp, wantWhy := workspace.SpaceOfSession(st, all, fullInfo)
+		if gotID != wantSp.GetId() || gotWhy != wantWhy {
+			t.Errorf("session %s: fast=(%q, %v), full=(%q, %v)", s.ID(), gotID, gotWhy, wantSp.GetId(), wantWhy)
+		}
+	}
+	for _, projID := range []string{"p-owned", "p-moved", "missing"} {
+		gotID, _ := d.spaceForProject(st, projID)
+		wantSp, wantWhy := workspace.SpaceOfSection(st, all, projID)
+		wantID := ""
+		if wantWhy != workspace.ByDefault {
+			wantID = wantSp.GetId()
+		}
+		if gotID != wantID {
+			t.Errorf("project %s: fast=%q, full=%q", projID, gotID, wantID)
+		}
+	}
+
+	// ByDefault session instructions should not claim new projects always go there.
+	looseHint := d.agentInstructions(&agentPeer{id: sLoose.ID(), session: sLoose})
+	if strings.Contains(looseHint, "Projects you add go there") || strings.Contains(looseHint, "New projects you add go there") {
+		t.Errorf("ByDefault session hint should not promise same-space placement: %s", looseHint)
+	}
+	if !strings.Contains(looseHint, "Pass `--space`") {
+		t.Errorf("ByDefault session hint missing --space guidance: %s", looseHint)
+	}
+
+	// mako-msg list round-trips through agentcli.Response / ListAgentsResult.
+	leadPeer := &agentPeer{id: lead.ID(), session: lead, ctx: t.Context()}
+	d.projectAgents.mu.Lock()
+	if d.projectAgents.peers == nil {
+		d.projectAgents.peers = map[string]*agentPeer{}
+	}
+	d.projectAgents.peers[lead.ID()] = leadPeer
+	d.projectAgents.mu.Unlock()
+	t.Cleanup(func() {
+		d.projectAgents.mu.Lock()
+		delete(d.projectAgents.peers, lead.ID())
+		d.projectAgents.mu.Unlock()
+	})
+	rawOut, err := d.listProjectAgents(leadPeer)
+	if err != nil {
+		t.Fatalf("listProjectAgents: %v", err)
+	}
+	wireBytes, err := json.Marshal(agentCLIResponse{OK: true, Agents: &rawOut})
+	if err != nil {
+		t.Fatalf("marshal agentCLIResponse: %v", err)
+	}
+	var decoded agentcli.Response
+	if err := json.Unmarshal(wireBytes, &decoded); err != nil {
+		t.Fatalf("unmarshal agentcli.Response: %v", err)
+	}
+	if decoded.Agents == nil || decoded.Agents.Space != "Kept" {
+		t.Fatalf("agentcli decoded Space = %+v, want \"Kept\"", decoded.Agents)
 	}
 }

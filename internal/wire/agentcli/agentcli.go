@@ -290,6 +290,7 @@ type ListAgentsResult struct {
 	SelfNode    string           `json:"self_node,omitempty"`
 	Project     string           `json:"project"`
 	ProjectName string           `json:"project_name,omitempty"`
+	Space       string           `json:"space,omitempty"`
 	Agents      []AgentSummary   `json:"agents"`
 	Nodes       []ProjectNode    `json:"nodes,omitempty"`
 	Available   []AvailableAgent `json:"available"`

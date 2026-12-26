@@ -324,7 +324,11 @@ func (d *Daemon) agentInstructions(peer *agentPeer) string {
 		if why == workspace.ByKeeping {
 			in = fmt.Sprintf("the Mako space %q", clipRunes(cmp.Or(name, id), maxSpaceNameHint))
 		}
-		spaceHint = fmt.Sprintf(" You are in %s: take \"here\", \"this space\" and the like to mean it. Projects you add go there unless you name another. The user can move you; the `space` in %s is the one you are in now.", in, listTool)
+		addRule := "New projects you add go there unless you name another."
+		if why == workspace.ByDefault {
+			addRule = "Pass `--space` to place a new project in a specific space; otherwise it follows its repository owner's space or the default."
+		}
+		spaceHint = fmt.Sprintf(" You are in %s: take \"here\", \"this space\" and the like to mean it. %s The user can move you; the `space` in %s is the one you are in now.", in, addRule, listTool)
 	}
 	pluginHint := ""
 	if ids := d.usablePluginIDs(peer); len(ids) > 0 {
