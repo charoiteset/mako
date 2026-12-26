@@ -30,32 +30,92 @@ type latestKeeper struct {
 	painted bool
 	shown   bool      // painted at all, so back is known
 	movedAt time.Time // when they last moved
+	// by is what last moved the feed, and next the scroll heard since, which
+	// is what moves it unless a view inside the feed takes it.
+	by, next feedMover
+	fingers  bool // on the trackpad, in a scroll
 	// moving is whether an animated scroll is under way, and end the
 	// feed's end before it began.
 	moving bool
 	end    float64
 }
 
+// feedMover is what moved a chat's feed. A nudge of the trackpad is taken
+// back; a notch of a wheel, or going to a match or a prompt, is meant, and the
+// feed stays where it put it.
+type feedMover uint8
+
+const (
+	movedOtherwise feedMover = iota // the scroll bar, a key, the way to the latest
+	movedByTrackpad
+	movedByWheel
+	movedByFind
+)
+
 // followPause is how long a reader near the latest has stopped scrolling
 // before they are taken back to it, so that a scroll away is not fought.
 const followPause = 250 * time.Millisecond
 
-// followSnap is how near the latest a reader is taken back to it with
-// nothing new below: about a row, which would stay cut off at the feed's
+// followSnap is how near the latest a nudge of the trackpad is taken back
+// with nothing new below: about a row, which would stay cut off at the feed's
 // foot for as long as the agent is at a long call.
 const followSnap = 48
 
 // Layout runs inside the scroll's, whose offset is still the one the reader
 // left it at.
 func (k *latestKeeper) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	now := ggui.FrameTime()
 	if k.painted {
 		k.painted = false
 		if by := k.scroll.Offset() - k.offset; by != 0 {
 			k.back = max(k.back-by, 0)
-			k.movedAt = ggui.FrameTime()
+			switch {
+			case k.next != movedOtherwise:
+				k.by, k.next = k.next, movedOtherwise
+			case now.Sub(k.movedAt) > followPause: // not the rest of the last move
+				k.by = movedOtherwise
+			}
+			k.movedAt = now
 		}
 	}
+	if k.find != nil && (k.find.went || k.find.pending != nil) {
+		k.find.went = false
+		k.by, k.next, k.movedAt = movedByFind, movedOtherwise, now
+	}
 	return ggui.MeasureWidget(k.child, c, env)
+}
+
+// feedScrolls tells keeper what scrolls the feed in child. It is around the
+// scroll, as the rest of a trackpad's gesture goes to the scroll that took its
+// start, past what is inside.
+type feedScrolls struct {
+	child  ggui.Widget
+	keeper *latestKeeper
+}
+
+func (f *feedScrolls) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(f.child, c, env)
+}
+
+func (f *feedScrolls) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.HitWithin(r, f)
+	dst.Paint(f.child, r)
+}
+
+// HandlePointerWithin takes nothing.
+func (f *feedScrolls) HandlePointerWithin(ev ggui.PointerEvent) bool {
+	k := f.keeper
+	if ev.Kind != ggui.PointerScroll {
+		return false
+	}
+	lifted := k.fingers && !fingersMove(ev.ScrollPhase)
+	if k.fingers = fingersMove(ev.ScrollPhase); lifted {
+		ggui.RepaintAll() // a lift moves nothing, and Paint is to take a nudge back
+	}
+	if ev.Scroll.Y != 0 {
+		k.next = pick(ev.ScrollPixels, movedByTrackpad, movedByWheel)
+	}
+	return false
 }
 
 func (k *latestKeeper) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -73,11 +133,18 @@ func (k *latestKeeper) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	if k.moving && k.offset >= k.end-0.5 {
-		k.back = 0
+		k.back, k.by = 0, movedOtherwise
 	}
 	k.moving, k.end = false, k.scroll.MaxOffset()
+	if k.by == movedByFind || k.by == movedByWheel && k.back > 0 {
+		k.back = short // what comes below them now is more to have left
+		return
+	}
 	grown := short > k.back+0.5
-	if short <= 0.5 || !grown && short >= followSnap || k.back >= toLatestFar || k.find != nil && k.find.pending != nil {
+	if short <= 0.5 || k.back >= toLatestFar {
+		return
+	}
+	if !grown && (short >= followSnap || k.by != movedByTrackpad || k.fingers) {
 		return
 	}
 	if until := k.movedAt.Add(followPause); k.back > 0 && ggui.FrameTime().Before(until) {

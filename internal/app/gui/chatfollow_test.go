@@ -151,6 +151,108 @@ func TestNudgeStaysAtTheLatest(t *testing.T) {
 	}
 }
 
+// A nudge is not taken back while the fingers rest on the trackpad.
+func TestNudgeWaitsForTheFingers(t *testing.T) {
+	c := newFollowedChat(t, 1)
+	scroll := &widget.ScrollController{}
+	p := ggui.NewWindowProbe(func() ggui.Widget { return c.feed(scroll) }, ggui.Sz(900, 700))
+	defer p.Close()
+	settleChat(p)
+	at := ggui.Pt(450, 300)
+	p.TrackpadGesture(at, ggui.Pt(0, 15), ggui.ScrollPhaseBegan)
+	p.Step(20 * time.Millisecond)
+	p.TrackpadGesture(at, ggui.Pt(0, 15), ggui.ScrollPhaseChanged)
+	settleChat(p)
+	if d := behind(scroll); d < 29.5 || d > 30.5 {
+		t.Fatalf("%.1f from the end with the fingers resting 30 up", d)
+	}
+	p.TrackpadGesture(at, ggui.Point{}, ggui.ScrollPhaseEnded)
+	settleChat(p)
+	if d := behind(scroll); d > 0.5 {
+		t.Fatalf("%.1f short of the latest once the fingers lifted", d)
+	}
+}
+
+// A wheel turned slowly, a notch of 40 px at a time as on macOS, leaves the
+// latest, whether or not the agent writes meanwhile; turned back to the end,
+// the feed follows again.
+func TestSlowWheelLeavesTheLatest(t *testing.T) {
+	for _, writes := range []bool{false, true} {
+		c := newFollowedChat(t, 1)
+		scroll := &widget.ScrollController{}
+		p := ggui.NewWindowProbe(func() ggui.Widget { return c.feed(scroll) }, ggui.Sz(900, 700))
+		settleChat(p)
+		from := scroll.Offset()
+		for range 10 {
+			p.Wheel(ggui.Pt(450, 300), ggui.Pt(0, 1), 40)
+			settleChat(p)
+			if writes {
+				c.grow(1)
+				settleChat(p)
+			}
+		}
+		if up := from - scroll.Offset(); up < 399 || up > 401 {
+			t.Errorf("writes=%v: 10 notches of 40 moved %.0f up", writes, up)
+		}
+		for range 400 {
+			if behind(scroll) <= 0.5 {
+				break
+			}
+			p.Wheel(ggui.Pt(450, 300), ggui.Pt(0, -3), 40)
+			settleChat(p)
+		}
+		for range 3 {
+			c.grow(2)
+			settleChat(p)
+			if d := behind(scroll); d > 0.5 {
+				t.Errorf("writes=%v: %.1f short of the latest after coming back", writes, d)
+			}
+		}
+		p.Close()
+	}
+}
+
+// Going to a match near the end keeps it in view, with nothing new and as the
+// agent writes on, until the reader scrolls.
+func TestFindNearTheLatestStays(t *testing.T) {
+	c := newFollowedChat(t, 1)
+	tail := strings.Repeat("filler\n\n", 19) + "needle\n\nlast line\n\nlast line\n\nlast line"
+	c.msgs = append(c.msgs, &protocol.ChatMessage{Role: "assistant", Text: tail})
+	c.grow(0)
+	_, turns := conversationTurns(c.state, false)
+	scroll := &widget.ScrollController{}
+	find := &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}}
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		_, feed := chatFeed(c.m, "s", c.state, turns, widget.EmptyBox(), nil, find)
+		return widget.Stack(feed, surface.Widget(&afterPaint{fn: find.painted})).Expand()
+	}, ggui.Sz(900, 700))
+	defer p.Close()
+	settleChat(p)
+	p.Trackpad(ggui.Pt(450, 300), ggui.Pt(0, 1500))
+	settleChat(p)
+	if got := find.run("needle", true); got.Count != 1 {
+		t.Fatalf("found %+v", got)
+	}
+	settleChat(p)
+	at, d := scroll.Offset(), behind(scroll)
+	if find.pending != nil || d < 1 || d >= toLatestFar {
+		t.Fatalf("the match is %.1f from the end, pending=%v: not near it", d, find.pending != nil)
+	}
+	settleChat(p)
+	c.grow(3)
+	settleChat(p)
+	if by := scroll.Offset() - at; by < -0.5 || by > 0.5 {
+		t.Fatalf("the match %.1f from the end moved by %.1f", d, by)
+	}
+	jumpToLatest(c.state, scroll)
+	settleChat(p)
+	c.grow(3)
+	settleChat(p)
+	if d := behind(scroll); d > 0.5 {
+		t.Fatalf("%.1f short of the latest after going back to it", d)
+	}
+}
+
 // Scrolling up slowly as the agent writes gets away from the latest, and
 // stays where it got to.
 func TestSlowScrollLeavesTheLatest(t *testing.T) {

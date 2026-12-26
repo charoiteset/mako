@@ -488,6 +488,7 @@ type chatFinder struct {
 
 	pending *chatMatch // scrolled to, to select once its turn is painted
 	tries   int
+	went    bool               // to a turn since the feed was last laid out
 	marks   map[string]rowMark // where each turn was last painted
 	serial  int                // counts the paints of the feed
 }
@@ -532,7 +533,7 @@ func (c *chatFinder) run(needle string, forward bool) findPlace {
 		signal.Set(c.toolHit, m)
 	}
 	c.pending, c.tries = &m, 0
-	c.scroll.JumpToKey(m.key)
+	c.jumpTo(m.key)
 	// Counted from the latest, as the terminal's find counts.
 	return findPlace{At: len(matches) - c.cur, Count: len(matches)}
 }
@@ -543,7 +544,7 @@ func (c *chatFinder) show(needle, key string) {
 	c.query, c.needle, c.matches = needle, needle, chatMatches(signal.Peek(c.turns), needle)
 	c.cur = max(slices.IndexFunc(c.matches, func(m chatMatch) bool { return m.key == key }), 0)
 	c.pending, c.tries = &chatMatch{key: key}, 0
-	c.scroll.JumpToKey(key)
+	c.jumpTo(key)
 }
 
 func (c *chatFinder) end() {
@@ -556,6 +557,7 @@ func (c *chatFinder) end() {
 // jumpTo takes the feed to the turn key, its top at the top.
 // ScrollController.JumpToKey converges across virtualized frames on its own.
 func (c *chatFinder) jumpTo(key string) {
+	c.went = true
 	c.scroll.JumpToKey(key)
 }
 
