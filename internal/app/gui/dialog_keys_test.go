@@ -542,3 +542,34 @@ func TestDialogOpensOnItsActionOverAnAnimation(t *testing.T) {
 		})
 	}
 }
+
+// A name dialog opens with the cursor after the name it is given, each time.
+func TestNameDialogOpensWithCursorAtEnd(t *testing.T) {
+	open, text, errMsg := ggui.State(false), ggui.State(""), ggui.State("")
+	dlg := nameDialog(nameAsk{
+		Open: open, Text: text, Err: errMsg,
+		Title: "Rename project", Field: "Project name", Action: "Rename",
+		Submit: func() { signal.Set(open, false) },
+	})
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Stack(dlg).Expand() }, ggui.Sz(640, 480))
+	defer p.Close()
+	p.Frame()
+
+	// The second name is longer, and opens after the cursor was left at the
+	// start of the first; the third is the second again.
+	for _, name := range []string{"Mogwa", "Mogwa calendar", "Mogwa calendar"} {
+		signal.Set(text, name)
+		signal.Set(open, true)
+		p.Text("!")
+		if got := signal.Peek(text); got != name+"!" {
+			t.Fatalf("typed into %q as it opened: %q, want %q", name, got, name+"!")
+		}
+		p.Type(ggui.Mods{}, ggui.KeyHome)
+		p.Text("?")
+		if got := signal.Peek(text); got != "?"+name+"!" {
+			t.Fatalf("typed at the start of %q: %q, want the cursor left where it was put", name, got)
+		}
+		p.Type(ggui.Mods{}, ggui.KeyHome, ggui.KeyEnter)
+		settleClosed(p)
+	}
+}
