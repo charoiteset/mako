@@ -141,7 +141,7 @@ func (m *model) withLaunchGroups(l agentList, launches []string) agentList {
 		if launch == nil || !signal.Get(launch.Placed) {
 			continue
 		}
-		key := m.launchSection(l, launch)
+		key := m.launchSection(l.sections, launch)
 		in := at(key)
 		if in < 0 || slices.ContainsFunc(groups, func(g agentGroup) bool { return !g.Pinned && g.Key == key }) {
 			continue
@@ -156,14 +156,52 @@ func (m *model) withLaunchGroups(l agentList, launches []string) agentList {
 	return l
 }
 
-// launchSection is the key of the project that new session launch is to start in.
-func (m *model) launchSection(l agentList, launch *launchState) string {
+// launchSection is the key of the project, of sections if it is one of them,
+// that new session launch is to start in.
+func (m *model) launchSection(sections []sessionGroup, launch *launchState) string {
 	dir := signal.Get(ggui.Map(launch.Form, func(f newSession) fileRoot { return fileRoot{Node: f.NodeID, Path: f.Project} }).
 		WithEqual(func(a, b fileRoot) bool { return a == b }))
-	if i := slices.IndexFunc(l.sections, func(g sessionGroup) bool { return startsIn(g, dir) }); i >= 0 {
-		return l.sections[i].Key
+	if i := slices.IndexFunc(sections, func(g sessionGroup) bool { return startsIn(g, dir) }); i >= 0 {
+		return sections[i].Key
 	}
 	return sectionID(m.spaces().Projects, &protocol.SessionInfo{NodeId: dir.Node, Project: dir.Path})
+}
+
+// launchTarget is what a new session is to start: an agent in a folder.
+type launchTarget struct {
+	Agent string
+	Dir   fileRoot
+}
+
+// launchTargets are what the new sessions not started yet in space spaceID,
+// whose layout shown is the one shown, are to start, by the project of
+// sections each is in, for the project tree to count with its sessions.
+func (m *model) launchTargets(spaceID, shown string, sections []sessionGroup) map[string][]launchTarget {
+	in := map[string][]launchTarget{}
+	for _, id := range m.listedLaunches(spaceID, shown, scopeKey{}) {
+		l := m.sessions.peekLaunch(id)
+		if l == nil {
+			continue
+		}
+		to := signal.Get(ggui.Map(l.Form, func(f newSession) launchTarget {
+			agent, _, _ := strings.Cut(f.Agent, ":")
+			return launchTarget{Agent: agent, Dir: fileRoot{Node: f.NodeID, Path: f.Project}}
+		}).WithEqual(func(a, b launchTarget) bool { return a == b }))
+		key := m.launchSection(sections, l)
+		in[key] = append(in[key], to)
+	}
+	return in
+}
+
+// launchesIn counts those of launches that are to start in root r.
+func launchesIn(launches []launchTarget, r projectRoot) int {
+	n := 0
+	for _, l := range launches {
+		if slices.Contains(r.Locations, l.Dir) {
+			n++
+		}
+	}
+	return n
 }
 
 // launchGroup is the index of the group of l that new session id is in: the
@@ -182,7 +220,7 @@ func (m *model) launchGroup(l agentList, id string) int {
 	if !l.byProject() || launch == nil {
 		return none
 	}
-	section := m.launchSection(l, launch)
+	section := m.launchSection(l.sections, launch)
 	at := slices.IndexFunc(l.groups, func(g agentGroup) bool { return !g.Pinned && g.Key == section })
 	if at < 0 || len(l.groups[at].Sessions) < l.shown() && !signal.Get(launch.Placed) {
 		return none

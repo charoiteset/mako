@@ -234,12 +234,12 @@ func ownerGlyph(host string) string {
 }
 
 // kindBadges counts a folded group's sessions by kind, a badge for each
-// with the kind's icon: shells first, then agents as they first appear.
-func kindBadges(sessions []*protocol.SessionInfo) ggui.Widget {
+// with the kind's icon: shells first, then agents as they first appear. The
+// new sessions launches count as what they are to start.
+func kindBadges(sessions []*protocol.SessionInfo, launches []launchTarget) ggui.Widget {
 	var kinds []string
 	count := map[string]int{}
-	for _, s := range sessions {
-		k := s.GetAgent()
+	add := func(k string) {
 		if agentIcon(k) == agentIcon("shell") {
 			k = "shell"
 		}
@@ -247,6 +247,12 @@ func kindBadges(sessions []*protocol.SessionInfo) ggui.Widget {
 			kinds = append(kinds, k)
 		}
 		count[k]++
+	}
+	for _, s := range sessions {
+		add(s.GetAgent())
+	}
+	for _, l := range launches {
+		add(l.Agent)
 	}
 	slices.SortStableFunc(kinds, func(a, b string) int { return cmp.Compare(pick(a == "shell", 0, 1), pick(b == "shell", 0, 1)) })
 	badges := make([]ggui.Widget, len(kinds))

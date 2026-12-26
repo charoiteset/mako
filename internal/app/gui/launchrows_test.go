@@ -2,6 +2,7 @@ package gui
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"testing"
 
@@ -143,4 +144,47 @@ func TestNewSessionShortcutInSpaceWindow(t *testing.T) {
 	if got := m.layout.peekActiveTab(); got != main {
 		t.Fatalf("the main window moved to %q", got)
 	}
+}
+
+// A project's row counts the new sessions that are to start in it with its
+// own, each as the agent picked, and no more once it is closed or moved.
+func TestProjectsCountNewSessions(t *testing.T) {
+	useEnglish(t)
+	m := newShortcutsTestModel(t)
+	signal.Update(m.Prefs, func(p prefs) prefs {
+		p.Projects = []keptProject{{fileRoot: fileRoot{Node: "n1", Path: "/w/b"}}, {fileRoot: fileRoot{Node: "n1", Path: "/w/c"}}}
+		return p
+	})
+	p := newShortcutsProbe(t, m)
+	b, c := fileRoot{Node: "n1", Path: "/w/b"}, fileRoot{Node: "n1", Path: "/w/c"}
+	want := func(when string, want map[fileRoot][]string) {
+		t.Helper()
+		p.Frame()
+		got := map[fileRoot][]string{}
+		signal.Untrack(func() bool {
+			i := m.spaces().Space
+			sections := m.spaceSections(newSidebarState(m), i)
+			in := m.launchTargets(m.spaces().spaceID(i), m.ws.layoutKey, sections)
+			for _, g := range sections {
+				for _, l := range in[g.Key] {
+					if !startsIn(g, l.Dir) {
+						t.Errorf("%s: %v is counted in %s", when, l, g.Key)
+					}
+					got[l.Dir] = append(got[l.Dir], l.Agent)
+				}
+			}
+			return true
+		})
+		if !maps.EqualFunc(got, want, slices.Equal) {
+			t.Fatalf("%s: counted %v, want %v", when, got, want)
+		}
+	}
+	want("at first", nil)
+	id, l := m.newLaunch(newSession{Agent: "claude:work", NodeID: "n1", Project: "/w/b"})
+	m.newLaunch(newSession{Agent: "codex", NodeID: "n1", Project: "/w/b"})
+	want("opened", map[fileRoot][]string{b: {"claude", "codex"}})
+	l.setProject("/w/c")
+	want("moved", map[fileRoot][]string{b: {"codex"}, c: {"claude"}})
+	m.closeLaunch(id)
+	want("closed", map[fileRoot][]string{b: {"codex"}})
 }
