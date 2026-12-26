@@ -1785,6 +1785,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 			).Gap(6)).Pad(8)
 		}
 		labels := projectLabels(groups, nodes)
+		launches := m.launchTargets(sw.spaceID, sw.layoutKey(), allGroups)
 		spColor := sp.color()
 		var rows []ggui.Widget
 		sections := byOwner(groups)
@@ -1824,8 +1825,8 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 				if working(grp.Sessions) {
 					title = append(title, workingDot())
 				}
-				if len(grp.Sessions) > 0 {
-					title = append(title, kindBadges(grp.Sessions))
+				if fresh := launches[grp.Key]; len(grp.Sessions)+len(fresh) > 0 {
+					title = append(title, kindBadges(grp.Sessions, fresh))
 				}
 				btn := ui.ButtonWith(widget.Row(title...).Gap(6).Align(widget.AlignCenter), func(ggui.UI) {
 					m.spaceWindowPickScope(sw, key)
