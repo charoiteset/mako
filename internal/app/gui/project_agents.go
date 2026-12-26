@@ -105,12 +105,8 @@ func projectAgentsPanelBodyIn(m *model, sw *spaceWindowState, withHeader bool) g
 	return widget.Column(card, hline(), widget.Expanded(agents)).Stretch()
 }
 
-// sessionCard is the chosen session at the top of the Agents tab: what it
+// sessionCardIn is the chosen session at the top of the Agents tab: what it
 // is, what it does and where, and the rest of what is known of it opened.
-func sessionCard(m *model) ggui.Widget {
-	return sessionCardIn(m, nil)
-}
-
 func sessionCardIn(m *model, sw *spaceWindowState) ggui.Widget {
 	more := ggui.State(false)
 	return ggui.Reactive(func() ggui.Widget {

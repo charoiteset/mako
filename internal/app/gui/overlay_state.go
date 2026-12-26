@@ -220,8 +220,6 @@ func (o *overlayState) bindFindStep(step func(int)) func() {
 
 // Project search & draft review ----------------------------------------------
 
-func (o *overlayState) openSearch() { o.openSearchIn("") }
-
 func (o *overlayState) openSearchIn(owner string) {
 	signal.Set(o.SearchOwner, owner)
 	o.searchFocusFor(owner).Focus()
@@ -241,10 +239,6 @@ func (o *overlayState) searchFocusFor(owner string) *ggui.FocusRef {
 		o.secSearchFocus[owner] = ref
 	}
 	return ref
-}
-
-func (o *overlayState) attachSearchField(w ggui.Widget) ggui.Widget {
-	return o.attachSearchFieldFor("", w)
 }
 
 func (o *overlayState) attachSearchFieldFor(owner string, w ggui.Widget) ggui.Widget {

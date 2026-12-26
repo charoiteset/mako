@@ -492,11 +492,7 @@ func (h *fileTreeHits) rowAt(localAt ggui.Point) (fileItem, bool) {
 	return fileItem{}, false
 }
 
-// fileMenuItems builds the context menu entries for a row of the Files tab.
-func fileMenuItems(m *model, it fileItem) []ui.MenuEntry {
-	return fileMenuItemsIn(m, nil, it)
-}
-
+// fileMenuItemsIn builds the context menu entries for a row of the Files tab.
 func fileMenuItemsIn(m *model, sw *spaceWindowState, it fileItem) []ui.MenuEntry {
 	root := signal.Untrack(func() fileRoot { return m.filesRootIn(sw) })
 	owner := ""
@@ -587,11 +583,7 @@ func (m *model) showInFileManager(it fileItem) {
 	}()
 }
 
-// newInRoot is the Files header's menu of what to make in the project.
-func newInRoot(m *model, r fileRoot) ggui.Widget {
-	return newInRootIn(m, nil, r)
-}
-
+// newInRootIn is the Files header's menu of what to make in the project.
 func newInRootIn(m *model, sw *spaceWindowState, r fileRoot) ggui.Widget {
 	root := dirItem(r.Node, r.Path)
 	owner := ""

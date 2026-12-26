@@ -132,14 +132,10 @@ func repoStamp(sessions []*protocol.SessionInfo, root fileRoot, top string) stri
 	return strings.Join(stamps, ",")
 }
 
-// pollWhileShown loads a details tab's project when the window shows the
+// pollWhileShownIn loads a details tab's project when the window shows the
 // tab's block, and again every while until it does not, unless rest says
 // to rest this time, and at once whenever one of moved does, which says
 // the project changed.
-func pollWhileShown(m *model, root ggui.Readable[fileRoot], tab string, every time.Duration, load func(fileRoot), rest func(fileRoot) bool, moved ...ggui.Readable[string]) {
-	pollWhileShownIn(m, nil, root, tab, every, load, rest, moved...)
-}
-
 func pollWhileShownIn(m *model, sw *spaceWindowState, root ggui.Readable[fileRoot], tab string, every time.Duration, load func(fileRoot), rest func(fileRoot) bool, moved ...ggui.Readable[string]) {
 	signal.Effect(func(read ggui.Read) ggui.Cleanup {
 		r := read.Get(root)

@@ -104,10 +104,6 @@ func (m *model) closeViewerFor(owner string) bool {
 	return m.closeViewer()
 }
 
-func (m *model) showImage(name string, img *ggfx.Image) *imageCanvas {
-	return m.showImageIn(m.activeWindowOwner(), name, img)
-}
-
 func (m *model) showImageIn(owner, name string, img *ggfx.Image) *imageCanvas {
 	var media mdview.Image
 	if img != nil {

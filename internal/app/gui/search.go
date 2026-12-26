@@ -236,9 +236,7 @@ func searchPanelFor(m *model, owner string) ggui.Widget {
 	).Stretch()
 }
 
-// searchResults lists the lines found under their files.
-func searchResults(m *model, v searchView) ggui.Widget { return searchResultsFor(m, "", v) }
-
+// searchResultsFor lists the lines found under their files.
 func searchResultsFor(m *model, owner string, v searchView) ggui.Widget {
 	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5}
 	fold := strings.IndexFunc(v.Query, unicode.IsUpper) < 0

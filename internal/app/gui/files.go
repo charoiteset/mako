@@ -373,12 +373,8 @@ func (m *model) pruneDirs() {
 	}
 }
 
-// refreshFiles reads the project again, every folder of it shown, and
+// refreshFilesIn reads the project again, every folder of it shown, and
 // every folder open in them.
-func (m *model) refreshFiles() {
-	m.refreshFilesIn(nil)
-}
-
 func (m *model) refreshFilesIn(sw *spaceWindowState) {
 	for _, g := range signal.Peek(m.diffChanges.FileGroups) {
 		m.loadDiffChanges(g, true)
@@ -689,10 +685,6 @@ func filesPanelView(m *model, at blockPlace) blockView {
 		Tools:    tools,
 		hasTools: hasRoots,
 	}
-}
-
-func filesHeaderRow(m *model, p panelRoots, showIcon bool) ggui.Widget {
-	return filesHeaderRowIn(m, nil, p, showIcon)
 }
 
 func filesHeaderRowIn(m *model, sw *spaceWindowState, p panelRoots, showIcon bool) ggui.Widget {
