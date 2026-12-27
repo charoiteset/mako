@@ -27,7 +27,7 @@ func newShortcutsTestModel(t *testing.T) *model {
 	t.Helper()
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1", Name: "test", Agents: agentspec.Defaults()}, "")
-	t.Cleanup(func() { m.prefsWriter.wait() })
+	t.Cleanup(func() { m.prefsWriter.wait(); m.launches.writer.wait() })
 	return m
 }
 

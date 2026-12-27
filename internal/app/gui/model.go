@@ -152,6 +152,7 @@ type model struct {
 	sessions        *sessionViewState            // UI-goroutine-only mesh/node/session/attach/unread/launch state; see session_view_state.go
 	prefsWriter     *fileWriter                  // writes gui.json
 	highlight       *fileWriter                  // tells Definition what is selected in a chat
+	launches        launchFile                   // the new sessions not started yet
 	persist         *persister                   // writes config.json and themes; see editConfig
 	titleCache      *titleCache                  // titles.json; see titlecache.go
 	// Devices are the mesh's devices, and those the daemon borrows;
@@ -262,6 +263,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		sessions:      newSessionViewState(cfg),
 		prefsWriter:   &fileWriter{what: "settings"},
 		highlight:     &fileWriter{what: "what is selected in a chat"},
+		launches:      launchFile{writer: fileWriter{what: "new sessions"}},
 		titleCache:    loadTitleCache(time.Now()),
 		hl:            newHighlighter(),
 		appearance:    ggui.State(windowAppearance{theme: skin.Theme(skin.Dark), scale: 1}),
@@ -831,7 +833,7 @@ func (m *model) showStarted(o origin, info *protocol.SessionInfo) {
 		if g := m.layout.peekTree().groupOf(tab); g != nil {
 			if m.isPaneDetached(paneRef{Key: m.ws.layoutKey, GroupID: g.ID}) {
 				m.showStartedIn(m.ws.layoutKey, tab, info)
-				m.sessions.deleteLaunch(tab)
+				m.forgetLaunch(tab)
 				return
 			}
 			inMain = true
@@ -843,11 +845,11 @@ func (m *model) showStarted(o origin, info *protocol.SessionInfo) {
 	}
 	if otherKey != "" {
 		m.showStartedIn(otherKey, tab, info)
-		m.sessions.deleteLaunch(tab)
+		m.forgetLaunch(tab)
 		return
 	}
 	if !inMain {
-		m.sessions.deleteLaunch(tab)
+		m.forgetLaunch(tab)
 		m.showOpened(o, info)
 		return
 	}
@@ -857,7 +859,7 @@ func (m *model) showStarted(o origin, info *protocol.SessionInfo) {
 	} else {
 		m.closeTab(tab)
 	}
-	m.sessions.deleteLaunch(tab)
+	m.forgetLaunch(tab)
 	m.selectSession(info.GetId())
 }
 
@@ -1046,6 +1048,7 @@ func (m *model) openSettings(section string) {
 // shutdown detaches every terminal, flushes state, and closes windows while
 // leaving the standalone daemon and its sessions running undisturbed.
 func (m *model) shutdown() {
+	m.saveLaunches()
 	m.quitDictation()
 	m.stopUpdaterBackground()
 	m.unbindTransferTracker()
@@ -1062,6 +1065,7 @@ func (m *model) shutdown() {
 	m.ws.writer.wait()
 	m.prefsWriter.wait()
 	m.highlight.wait()
+	m.launches.writer.wait()
 	m.persist.wait()
 	m.sessions.waitChatSideHistories()
 	m.titleCache.flush(time.Now())
