@@ -58,7 +58,7 @@ func TestAFinishedRowStaysFullUntilLookedAt(t *testing.T) {
 	var shown float64
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return ggui.Reactive(func() ggui.Widget {
-			return rowProgress(m, "ant000000", widget.EmptyBox().Size(200, 40))
+			return rowProgress(m, "ant000000", false, widget.EmptyBox().Size(200, 40))
 		})
 	}, ggui.Sz(200, 40))
 	defer p.Close()
@@ -196,7 +196,7 @@ func TestTheRowFillFollowsTheSettings(t *testing.T) {
 	m := newShortcutsTestModel(t)
 	signal.Update(m.Prefs, func(p prefs) prefs { p.AgentProgress = false; return p })
 	row := widget.EmptyBox()
-	if rowProgress(m, "a", row) != ggui.Widget(row) {
+	if rowProgress(m, "a", false, row) != ggui.Widget(row) {
 		t.Fatal("a row is filled with the setting off")
 	}
 }
