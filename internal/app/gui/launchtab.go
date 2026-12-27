@@ -490,7 +490,13 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	})
 	hasErr := ggui.Map(l.Err, func(s string) bool { return s != "" })
 	cloudNote := ggui.If(ggui.Map(onNode, func(on bool) bool { return !on }), func() ggui.Widget {
-		return widget.Box(muted(widget.Text(T("Works on a clone of the branch as pushed. Your CLAUDE.md and memory are sent along.")).Size(12))).Pad(0, 6)
+		attached := ggui.Derived(func(read ggui.Read) bool { return len(read.Get(l.Form).Attached) > 0 && read.Get(m.Prefs).CloudFiles })
+		return widget.Column(
+			widget.Box(muted(widget.Text(T("Works on a clone of the branch as pushed. Your CLAUDE.md and memory are sent along.")).Size(12))).Pad(0, 6),
+			ggui.If(attached, func() ggui.Widget {
+				return widget.Box(muted(widget.Text(T("Attached pictures and larger files go on a temporary branch of the private repository, for a day.")).Size(12))).Pad(0, 6)
+			}),
+		)
 	})
 	errLine := reveal(hasErr, func() ggui.Widget {
 		return widget.Box(widget.TextOf(l.Err).Size(12).Color(skin.DotDown)).Pad(0, 6)
