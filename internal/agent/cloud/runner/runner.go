@@ -38,6 +38,9 @@ const (
 	// tailBytes is how much of claude's output is kept to find the session
 	// in, which it names last.
 	tailBytes = 64 << 10
+	// maxMessage keeps the first message, one argument of claude's, under
+	// the 128 KiB Linux allows.
+	maxMessage = 120 << 10
 
 	dim, bold, red, reset = "\x1b[2m", "\x1b[1m", "\x1b[31m", "\x1b[0m"
 )
@@ -115,6 +118,9 @@ type runner struct {
 	// configDir is Claude Code's, and dir an empty folder to copy sessions in.
 	home, project, configDir, dir string
 
+	// job is how far the cloud said it is, for the next report to tell.
+	job string
+
 	f follower
 }
 
@@ -144,6 +150,10 @@ func (r *runner) report(state, kind string) {
 	body := "state=" + state
 	if kind != "" {
 		body += ":kind=" + kind
+	}
+	if r.job != "" {
+		body += ":job=" + r.job
+		r.job = ""
 	}
 	fmt.Fprint(r.out, "\x1b]7501;"+body+"\x1b\\")
 }
@@ -243,13 +253,30 @@ func (r *runner) submit(text string) {
 		return
 	}
 	r.report(osc7501.StateWorking, "")
+	asked := r.asks(text)
+	if asked {
+		text = progressNote + text
+	}
 	if err := r.send(text); err != nil {
 		r.failed(uuid, "Not sent: "+err.Error())
 		r.rest()
 		return
 	}
+	if asked {
+		r.st.Asked = true
+		if err := r.st.save(); err != nil {
+			r.say("%sThis cloud session could not be remembered: %v%s", red, err, reset)
+		}
+	}
 	r.say("%sSent.%s", dim, reset)
 	r.sent()
+}
+
+// asks reports whether the cloud session is to be asked for its progress
+// before text: once, when its answers can be read, and not in front of a
+// command, which would then be none.
+func (r *runner) asks(text string) bool {
+	return !r.st.Asked && r.f.log.on() && !r.f.off && !strings.HasPrefix(text, "/")
 }
 
 // wrote writes text down in the chat as the user's.
@@ -313,8 +340,12 @@ func (r *runner) start(task string) {
 		r.rest()
 		return
 	}
+	asked := r.asks(task) && len(progressNote)+len(msg) <= maxMessage
+	if asked {
+		msg = progressNote + msg
+	}
 	id, err := r.create(msg)
-	r.st.ID, r.st.Starting = id, false
+	r.st.ID, r.st.Starting, r.st.Asked = id, false, asked && id != ""
 	if serr := r.st.save(); serr != nil {
 		r.say("%sThis cloud session could not be remembered: %v%s", red, serr, reset)
 	}

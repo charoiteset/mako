@@ -109,8 +109,9 @@ func collectContext(configDir, home, project string) userContext {
 
 const contextStart, contextEnd = "<user_context>", "</user_context>"
 
-// withoutContext is a first message's task alone.
+// withoutContext is a message's task alone, without what mako put before it.
 func withoutContext(text string) string {
+	text = withoutProgressNote(text)
 	if !strings.HasPrefix(text, contextStart) {
 		return text
 	}

@@ -21,6 +21,9 @@ type state struct {
 	// it was cut short, and the session may or may not have been made.
 	Starting bool `json:"starting,omitempty"`
 
+	// Asked is set once the session has been asked to tell its progress.
+	Asked bool `json:"asked_progress,omitempty"`
+
 	path string // "" keeps it nowhere
 }
 

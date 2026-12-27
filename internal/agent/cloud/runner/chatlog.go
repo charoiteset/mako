@@ -32,6 +32,7 @@ type echo struct{ uuid, text string }
 type record struct {
 	Type      string `json:"type"`
 	UUID      string `json:"uuid"`
+	Timestamp string `json:"timestamp"`
 	Meta      bool   `json:"isMeta"`
 	Sidechain bool   `json:"isSidechain"`
 	Message   struct {
@@ -173,8 +174,15 @@ func (l *chatLog) add(conversation []record) (int, error) {
 			if d.Decode(&rec) != nil {
 				continue
 			}
-			if m, ok := rec["message"].(map[string]any); ok && r.Type == "user" && strings.HasPrefix(r.text(), contextStart) {
-				m["content"] = withoutContext(r.text())
+			if m, ok := rec["message"].(map[string]any); ok {
+				switch text := r.text(); r.Type {
+				case "user":
+					if task := withoutContext(text); task != text {
+						m["content"] = task
+					}
+				case "assistant":
+					hideProgress(m["content"])
+				}
 			}
 		}
 		line, err := l.line(rec)
