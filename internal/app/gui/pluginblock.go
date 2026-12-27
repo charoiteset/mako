@@ -682,6 +682,25 @@ func provenanceBadge(m *model, origin blockOrigin) ggui.Widget {
 	).Gap(4).Align(widget.AlignCenter)
 }
 
+// titleAndBadge returns the title of a header bar over a view of plugin and
+// the provenance badge at the bar's end. A badge that would only say the
+// title again is left out, nil, and the title tells whose it is instead, in
+// the tooltip the badge has.
+func titleAndBadge(m *model, plugin, name string, title ggui.Widget) (ggui.Widget, ggui.Widget) {
+	badge := provenanceBadge(m, blockOrigin{plugin: plugin})
+	if badge == nil || plugin == "" || !sameName(plugin, name) {
+		return title, badge
+	}
+	tip := Tf("Plugin · %s", plugin)
+	return ui.Tooltip(widget.Semantics(title, ggui.RoleGroup, tip), tip), nil
+}
+
+// sameName reports whether a plugin's ID reads as name does: "agent-map" as
+// "Agent map".
+func sameName(id, name string) bool {
+	return strings.EqualFold(strings.NewReplacer("-", " ", "_", " ").Replace(id), strings.TrimSpace(name))
+}
+
 // blockStreamTarget describes one mounted WatchBlock subscription managed by
 // mountCachedBlockStream (shared by layout panels and custom plugin tabs).
 type blockStreamTarget struct {

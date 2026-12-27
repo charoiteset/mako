@@ -367,9 +367,10 @@ func pluginTabHeaderBar(m *model, id string, pt pluginTab) ggui.Widget {
 	}
 	items = append(items, ui.MenuItem(T("Close tab"), func(ggui.UI) { m.closePluginTab(id) }))
 
+	title, badge := titleAndBadge(m, pt.PluginID, pt.Name(), widget.Text(pt.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())
 	row := []ggui.Widget{
 		blockIcon(m, pt.Block, pt.Icon).Size(14).Color(skin.Muted),
-		widget.Text(pt.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis(),
+		title,
 	}
 	if pt.Root.Path != "" {
 		host := nodeName(m.sessions.peekNodes(), pt.Root.Node)
@@ -377,7 +378,7 @@ func pluginTabHeaderBar(m *model, id string, pt pluginTab) ggui.Widget {
 	} else {
 		row = append(row, widget.Spacer())
 	}
-	if badge := provenanceBadge(m, blockOrigin{plugin: pt.PluginID}); badge != nil {
+	if badge != nil {
 		row = append(row, badge)
 	}
 	row = append(row, iconMenu(ui.MenuWith(icon("ellipsis"), items...).Name(T("Tab actions")), 6))

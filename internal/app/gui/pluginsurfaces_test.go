@@ -8,6 +8,7 @@ import (
 	"github.com/ironpark/ggui"
 
 	"github.com/ironpark/mako/internal/app/gui/blockview"
+	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -584,5 +585,42 @@ func TestASidebarViewsAsideWithoutARightPanel(t *testing.T) {
 	}
 	if at := findNode(t, ps, ggui.RoleText, "Fleet Detail"); at.Origin.X < 900-asideColumnWidth-1 {
 		t.Fatalf("a Space window draws the aside at %v, not in a column at the view's right", at)
+	}
+}
+
+// A header bar whose title is the plugin's own name says it once, and still
+// tells that a plugin's view it is.
+func TestAPluginsHeaderSaysItsNameOnce(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	i18n.Set("en")
+	m, _ := windowProbe(t, windowView, func(m *model) {
+		m.setPlugins([]*protocol.PluginInfo{{Id: "live-translation", Version: "0.1.0", Publisher: "local", State: protocol.PluginRunning}})
+	})
+	const block = "plugin:live-translation/live"
+	for _, tt := range []struct {
+		title string
+		chip  bool
+	}{{"Live translation", false}, {"Live Translation", false}, {"Transcript", true}} {
+		for bar, build := range map[string]func() ggui.Widget{
+			"page": func() ggui.Widget {
+				return pluginMainPageHeaderBar(m, sidebarPageDef{Block: block, PluginID: "live-translation", Title: tt.title, Icon: "languages"}, func() {})
+			},
+			"tab": func() ggui.Widget {
+				return pluginTabHeaderBar(m, "t", pluginTab{Block: block, PluginID: "live-translation", Title: tt.title, Icon: "languages"})
+			},
+		} {
+			p := ggui.ProbeBuilder(build, ggui.Sz(800, 44))
+			for range 3 {
+				p.Frame()
+			}
+			sem := p.Semantics().String()
+			if strings.Contains(sem, `text "live-translation"`) != tt.chip {
+				t.Errorf("%s titled %q: chip shown %v, want %v:\n%s", bar, tt.title, !tt.chip, tt.chip, sem)
+			}
+			if !strings.Contains(sem, `text "`+tt.title+`"`) || !strings.Contains(sem, "Plugin · live-translation") {
+				t.Errorf("%s titled %q lacks its title or whose it is:\n%s", bar, tt.title, sem)
+			}
+			p.Close()
+		}
 	}
 }

@@ -473,13 +473,14 @@ func pluginMainPageHeaderBar(m *model, pg sidebarPageDef, onClose func()) ggui.W
 	}
 	items = append(items, ui.MenuItem(T("Close view"), signal.Action(onClose)))
 
+	title, badge := titleAndBadge(m, pg.PluginID, pg.Title, widget.Text(pg.Title).Size(13.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis())
 	row := []ggui.Widget{
 		iconButton("arrow-left", T("Back to workspace"), onClose),
 		blockIcon(m, pg.Block, pg.Icon).Size(14).Color(skin.AccentBright),
-		widget.Text(pg.Title).Size(13.5).Weight(ggui.WeightSemibold).NoWrap().Ellipsis(),
+		title,
 		widget.Spacer(),
 	}
-	if badge := provenanceBadge(m, blockOrigin{plugin: pg.PluginID}); badge != nil {
+	if badge != nil {
 		row = append(row, badge)
 	}
 	row = append(row, iconMenu(ui.MenuWith(icon("ellipsis"), items...).Name(T("View actions")), 6))

@@ -366,7 +366,8 @@ Tool arguments can never override or specify another scope:
   of the left sidebar above Projects. When no active plugin contributes a
   `"sidebar"` block, nothing extra renders in the sidebar. Clicking a menu item
   activates that plugin block in the **central workspace content area** (full
-  central width/height, with a back button, provenance badge, and optional
+  central width/height, with a back button, provenance badge (left out when the
+  title is the plugin's own name, whose tooltip then says it), and optional
   lifted toolbar) while keeping the left sidebar's Projects and Agents lists
   visible. Clicking the active menu item again, selecting any project or
   session, or opening a tab returns the central area to the workspace panes.
