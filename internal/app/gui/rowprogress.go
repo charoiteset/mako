@@ -51,6 +51,9 @@ type rowFillID struct{ session string }
 // jobShare is how much of its job s's agent has done as of now, 0 to 1, and
 // 0 when it told of none or that was too long ago. A finished job fills the
 // row until the user has looked at the agent, which unread says they have not.
+// One told of only in part shows while the agent is on its turn, waiting on
+// the user included: many end a turn without telling of the last step, and
+// their row would look at work for hours.
 func jobShare(s *protocol.SessionInfo, unread bool, now time.Time) float64 {
 	p := s.GetJobProgress()
 	if p.GetTotal() == 0 || s.GetState() != protocol.StateRunning {
@@ -61,6 +64,8 @@ func jobShare(s *protocol.SessionInfo, unread bool, now time.Time) float64 {
 	switch {
 	case share == 1 && s.GetStatus() != "":
 		return pick(unread || protocol.AtWork(s.GetStatus()), 1.0, 0.0)
+	case s.GetStatus() != "" && s.GetStatus() != protocol.AgentWaiting && !protocol.AtWork(s.GetStatus()):
+		return 0
 	case now.Sub(at) > pick(share == 1, fullRowFor, staleRowAfter):
 		return 0
 	}

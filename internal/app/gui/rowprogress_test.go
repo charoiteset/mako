@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/app/gui/signal"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -197,5 +198,26 @@ func TestTheRowFillFollowsTheSettings(t *testing.T) {
 	row := widget.EmptyBox()
 	if rowProgress(m, "a", row) != ggui.Widget(row) {
 		t.Fatal("a row is filled with the setting off")
+	}
+}
+
+// An agent that ends its turn without telling of the last steps leaves no part
+// filled row behind, looked at or not. One that waits on the user keeps it,
+// and one back at work has it again.
+func TestAnUnfinishedRowClearsWhenTheTurnEnds(t *testing.T) {
+	at := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for _, due := range []*timestamppb.Timestamp{nil, protocol.Time(at.Add(10 * time.Minute))} {
+		s := &protocol.SessionInfo{State: protocol.StateRunning, JobProgress: &protocol.JobProgress{Done: 1, Total: 4, At: protocol.Time(at), Due: due}}
+		for status, shows := range map[protocol.AgentStatus]bool{
+			protocol.AgentWorking: true, protocol.AgentWaiting: true, protocol.AgentCompacting: true, "": true,
+			protocol.AgentDone: false, protocol.AgentIdle: false, protocol.AgentError: false,
+		} {
+			s.Status = status
+			for _, unread := range []bool{false, true} {
+				if got := jobShare(s, unread, at.Add(time.Minute)); (got > 0) != shows {
+					t.Errorf("status %q, unread %v, due %v: the row is at %v, want it filled: %v", status, unread, due, got, shows)
+				}
+			}
+		}
 	}
 }
