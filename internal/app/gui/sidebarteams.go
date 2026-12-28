@@ -1,0 +1,281 @@
+package gui
+
+import (
+	"fmt"
+	"image/color"
+	"maps"
+	"slices"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+
+	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/app/gui/surface"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// The agents an agent spawned through Mako are listed under it, as its team:
+// its own row first, a double rule, then theirs, those they spawned in turn
+// among them. A chevron before the lead's icon folds the rest away. A team
+// holds only what its group of the list does, so an agent whose lead is in
+// another group, or filtered out, has a row of its own.
+
+// teamed is ids with each team together, its lead first and the others in the
+// order they had. leads has the lead of each that is under one. A team goes
+// where its lead was, or without byLead where the first of it was.
+func teamed(ids []string, leads map[string]string, byLead bool) []string {
+	under := map[string][]string{}
+	for _, id := range ids {
+		if lead := leads[id]; lead != "" {
+			under[lead] = append(under[lead], id)
+		}
+	}
+	out := make([]string, 0, len(ids))
+	placed := map[string]bool{}
+	for _, id := range ids {
+		lead := leads[id]
+		if lead == "" {
+			lead = id
+		} else if byLead {
+			continue
+		}
+		if !placed[lead] {
+			placed[lead] = true
+			out = append(append(out, lead), under[lead]...)
+		}
+	}
+	return out
+}
+
+// listTeams puts the agents of l's groups in their teams. Where the latest or
+// those waiting come first, one of its agents brings up the whole team. A
+// status picked shows all of that status, so no team is folded then.
+func (m *model) listTeams(l *agentList, family sessionIndex, v agentView) {
+	l.leads, l.folded = map[string]string{}, map[string]bool{}
+	folded := signal.Get(m.sessions.FoldedTeams)
+	for i, g := range l.groups {
+		ids := g.ids()
+		leads := family.tabHosts(ids)
+		order := teamed(ids, leads, v.Sort == agentSortManual || v.Sort == agentSortName)
+		l.groups[i].Sessions = make([]*protocol.SessionInfo, len(order))
+		for j, id := range order {
+			l.groups[i].Sessions[j], _ = sessionIn(g.Sessions, id)
+		}
+		for id, lead := range leads {
+			l.leads[id] = lead
+			if folded[lead] && v.Filter == "" {
+				l.folded[lead] = true
+			}
+		}
+	}
+}
+
+// leading reports whether agent id has others listed under it, folded or not.
+func (l agentList) leading(id string) bool {
+	for _, lead := range l.leads {
+		if lead == id {
+			return true
+		}
+	}
+	return false
+}
+
+// hidden reports whether agent id's team is folded over it.
+func (l agentList) hidden(id string) bool { return l.folded[l.leads[id]] }
+
+// foldedUnder are the agents hidden in the folded team of lead.
+func (l agentList) foldedUnder(lead string) []string {
+	if !l.folded[lead] {
+		return nil
+	}
+	return slices.DeleteFunc(l.ids(), func(id string) bool { return l.leads[id] != lead })
+}
+
+// rows are the agents the list has rows of, from its top.
+func (l agentList) rows() []string { return slices.DeleteFunc(l.ids(), l.hidden) }
+
+// teams are the rows ids of a group by team, each lead with those under it,
+// and every other row alone.
+func (l agentList) teams(ids []string) [][]string {
+	var teams [][]string
+	for _, id := range ids {
+		if n := len(teams) - 1; n >= 0 && l.leads[id] != "" && l.leads[id] == teams[n][0] {
+			teams[n] = append(teams[n], id)
+		} else {
+			teams = append(teams, []string{id})
+		}
+	}
+	return teams
+}
+
+// inTeams is heads, the first of each of teams, with the rest of each.
+func inTeams(heads []string, teams [][]string) []string {
+	var ids []string
+	for _, head := range heads {
+		for _, team := range teams {
+			if team[0] == head {
+				ids = append(ids, team...)
+			}
+		}
+	}
+	return ids
+}
+
+// foldTeam folds the team of session lead in the sidebar, or opens it.
+func (m *model) foldTeam(lead string, fold bool) {
+	signal.Update(m.sessions.FoldedTeams, func(folded map[string]bool) map[string]bool {
+		next := maps.Clone(folded)
+		if next == nil {
+			next = map[string]bool{}
+		}
+		if fold {
+			next[lead] = true
+		} else {
+			delete(next, lead)
+		}
+		return next
+	})
+}
+
+// teamColor is the color of what the agents ids, hidden in a folded team, are
+// at: one that waits on the user before those at work.
+func teamColor(m *model, ids []string) color.Color {
+	status := signal.Get(ggui.Derived(func(ggui.Read) agentStatus {
+		m.sessions.unread()
+		most := agentIdle
+		for _, s := range m.sessions.list() {
+			if slices.Contains(ids, s.GetId()) {
+				most = min(most, m.statusOf(s))
+			}
+		}
+		return most
+	}))
+	if status == agentWaiting || status == agentWorking {
+		return statusColor(status)
+	}
+	return skin.Muted
+}
+
+// foldedTeam is a row's title and how many agents its folded team hides.
+func foldedTeam(m *model, title ggui.Widget, hidden []string) ggui.Widget {
+	if len(hidden) == 0 {
+		return title
+	}
+	count := ggui.Reactive(func() ggui.Widget {
+		return widget.Text(fmt.Sprintf("+%d", len(hidden))).Size(11).Weight(ggui.WeightSemibold).Color(teamColor(m, hidden)).NoWrap()
+	})
+	return surface.Widget(&countedTitle{title: title, count: count})
+}
+
+// countedTitle has a count right after a title, left out where the title would
+// have less than countedTitleMin beside it.
+type countedTitle struct {
+	title, count ggui.Widget
+	at           ggui.Size // the title's
+	beside       ggui.Size // the count's, zero when left out
+}
+
+const (
+	countedTitleMin = 40.0
+	countedTitleGap = 6.0
+)
+
+func (t *countedTitle) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	loose := ggui.Constraints{MaxW: c.MaxW, MaxH: c.MaxH}
+	t.beside = ggui.MeasureWidget(t.count, loose, env)
+	if room := c.MaxW - t.beside.W - countedTitleGap; room >= countedTitleMin {
+		loose.MaxW = room
+	} else {
+		t.beside = ggui.Size{}
+	}
+	t.at = ggui.MeasureWidget(t.title, loose, env)
+	return c.Constrain(ggui.Sz(t.at.W+countedTitleGap+t.beside.W, max(t.at.H, t.beside.H)))
+}
+
+func (t *countedTitle) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	middle := func(x float64, size ggui.Size) ggui.Rect {
+		return ggui.Rct(r.Origin.Add(ggui.Pt(x, (r.Size.H-size.H)/2)), size)
+	}
+	dst.Paint(t.title, middle(0, t.at))
+	if t.beside.W > 0 {
+		dst.Paint(t.count, middle(t.at.W+countedTitleGap, t.beside))
+	}
+}
+
+// teamToggleKey is the identity of the chevron in the row of key.
+type teamToggleKey struct{ row agentRowKey }
+
+// teamLeadRow is row, a team lead's, with the chevron that folds its team, or
+// opens it over the agents hidden, in the margin before its icon, so that what
+// is in the row lines up with those around it.
+func teamLeadRow(m *model, row ggui.Widget, key agentRowKey, hidden []string) ggui.Widget {
+	folded := len(hidden) > 0
+	label := pick(folded, T("Expand team"), T("Collapse team"))
+	face := ggui.Reactive(func() ggui.Widget {
+		return widget.Center(icon(pick(folded, "chevron-right", "chevron-down")).Size(10).Color(teamColor(m, hidden)))
+	})
+	chevron := ui.ButtonWith(face, func(ggui.UI) { m.foldTeam(key.id, !folded) }).
+		Ghost().Pad(0).Radius(4).Name(label).Key(teamToggleKey{key})
+	return surface.Widget(&teamLead{row: row, chevron: ui.Tooltip(chevron, label), out: pick(folded, 0, teamFrameSide)})
+}
+
+// teamChevronWidth is how much of a row's start its chevron takes.
+const teamChevronWidth = 13.0
+
+type teamLead struct {
+	row, chevron ggui.Widget
+	out          float64 // how far before the row the chevron starts, on the team's card
+}
+
+func (t *teamLead) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	size := ggui.MeasureWidget(t.row, c, env)
+	ggui.MeasureWidget(t.chevron, ggui.Tight(ggui.Sz(teamChevronWidth, size.H)), env)
+	return size
+}
+
+func (t *teamLead) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(t.row, r)
+	dst.Paint(t.chevron, ggui.Rct(r.Origin.Sub(ggui.Pt(t.out, 0)), ggui.Sz(teamChevronWidth, r.Size.H)))
+}
+
+// teamRows is an open team: its lead's row over those of its agents, kids.
+// The rule between folds with the last of either.
+func teamRows(lead, kids ggui.Widget, team []string, folds []rowFold) ggui.Widget {
+	line := func() ggui.Widget { return widget.EmptyBox().Height(1).Fill(skin.BorderAccent) }
+	rule := ggui.Widget(widget.Box(widget.Column(line(), line()).Gap(2).Stretch()).Pad(2, 8))
+	f, going := foldOf(folds, team[0])
+	if !going {
+		f, going = groupFold(team[1:], folds)
+	}
+	if going {
+		rule = folding(rule, f, true)
+	}
+	return surface.Widget(&teamFrame{child: widget.Column(lead, rule, kids).Stretch()})
+}
+
+// teamFrame is a card with a team's rows on it, as wide as any other row: what
+// it takes at their sides agentTag.side leaves out of their margins.
+type teamFrame struct {
+	child      ggui.Widget
+	fill, line color.Color
+}
+
+const (
+	teamFrameSide   = 3.0
+	teamFrameRadius = 8 + teamFrameSide
+)
+
+func (f *teamFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	f.fill, f.line = ggui.ResolveColor(skin.Surface2, env), ggui.ResolveColor(skin.BorderAccent, env)
+	c.MinW, c.MaxW = max(c.MinW-2*teamFrameSide, 0), c.MaxW-2*teamFrameSide
+	size := ggui.MeasureWidget(f.child, c, env)
+	return ggui.Sz(size.W+2*teamFrameSide, size.H+2*teamFrameSide)
+}
+
+func (f *teamFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.FillRoundRect(r, teamFrameRadius, f.fill)
+	dst.StrokeRoundRect(r, teamFrameRadius, 1, f.line)
+	dst.Paint(f.child, ggui.Rct(r.Origin.Add(ggui.Pt(teamFrameSide, teamFrameSide)), ggui.Sz(r.Size.W-2*teamFrameSide, r.Size.H-2*teamFrameSide)))
+}
