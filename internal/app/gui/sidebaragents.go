@@ -283,13 +283,8 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 	}
 	var order []agentGroup
 	index := map[string]int{}
-	// Among the projects a team goes where its lead is, wherever its agents work.
-	leads := map[string]string{}
-	if l.by == agentGroupFolder {
-		leads = family.tabHosts(sessionIDs(rest))
-	}
 	for _, s := range rest {
-		k := key(cmp.Or(family.byID[leads[s.GetId()]], s))
+		k := key(s)
 		j, ok := index[k]
 		if !ok {
 			j = len(order)
@@ -568,17 +563,11 @@ func agentGroupRows(m *model, l agentList, ids, launches []string, nodes []*prot
 			at = -1
 		}
 		var stays func(id string)
-		if at >= 0 { // back in its group, it is not to move to another project
+		if at >= 0 { // back in its project's group, it is not to move to another
 			stays = func(id string) {
-				if isLaunchTab(id) {
-					return
+				if !isLaunchTab(id) {
+					m.moveSession(id, l.sections[at])
 				}
-				// Its own project, which in a team may be another than the lead's.
-				home := l.sections[at]
-				if j := slices.IndexFunc(l.sections, func(sec sessionGroup) bool { _, in := sessionIn(sec.Sessions, id); return in }); j >= 0 {
-					home = l.sections[j]
-				}
-				m.moveSession(id, home)
 			}
 		}
 		arrange := func(moved []string) {

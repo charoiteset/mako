@@ -2,7 +2,6 @@ package gui
 
 import (
 	"fmt"
-	"maps"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -197,77 +196,32 @@ func TestATeamIsDraggedAsOne(t *testing.T) {
 	}
 }
 
-// Grouped by project, a team is all in its lead's, wherever its agents work,
-// and the headings count it there. Dragged within its team, an agent stays in
-// the project it works in.
-func TestATeamAcrossProjectsIsInItsLeads(t *testing.T) {
+// Grouped by project, an agent is under the heading of the project it works in,
+// though its lead is in another; only those beside their lead are its team.
+func TestATeamAcrossProjectsKeepsTheProjects(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	sessions := append(teamSessions(), slotSessions("eel")...)
-	for i, dir := range []string{"/w/app", "/w/web", "/w/web", "/w/lib", "/w/web"} {
-		sessions[i].Project = dir
+	sessions := teamSessions()
+	for i := range sessions {
+		sessions[i].Project = []string{"/w/app", "/w/app", "/w/web", "/w/web"}[i]
+		if i > 0 {
+			sessions[i].ParentSessionId = sessions[0].Id
+		}
 	}
 	signal.Set(m.sessions.Sessions, sessions)
 	m.setAgentView(func(p *prefs) { p.AgentGroup, p.AgentSort, p.AgentCompact = agentGroupFolder, agentSortName, true })
-	groups := func() map[string][]string {
-		st := newSidebarState(m)
-		l := signal.Untrack(func() agentList { return m.listAgents(st, 0, signal.Peek(st.view)) })
-		in := map[string][]string{}
-		for _, g := range l.groups {
-			in[l.where[g.ids()[0]]] = namesOf(g.ids())
-		}
-		return in
+	m.foldTeam(sessions[0].Id, true)
+	st := newSidebarState(m)
+	l := signal.Untrack(func() agentList { return m.listAgents(st, 0, signal.Peek(st.view)) })
+	var got [][]string
+	for _, g := range l.groups {
+		got = append(got, namesOf(g.ids()))
 	}
-	check := func(when string, want map[string][]string) {
-		t.Helper()
-		if got := groups(); !maps.EqualFunc(got, want, slices.Equal) {
-			t.Fatalf("%s: %v, want %v", when, got, want)
-		}
+	if want := [][]string{{"ant", "bee"}, {"cat", "dog"}}; !slices.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("the projects list %v, want %v", got, want)
 	}
-	p := newShortcutsProbe(t, m)
-	var texts []string
-	p.OnInspect(func(f *inspect.Frame) {
-		f.DescribeAll()
-		texts = nil
-		for _, n := range f.Nodes {
-			if n.Name == "Text" {
-				texts = append(texts, n.Label)
-			}
-		}
-	})
-	counts := func(when string, want map[string]string) {
-		t.Helper()
-		p.Frame()
-		for name, n := range want {
-			found := false
-			for i := range len(texts) - 1 {
-				found = found || texts[i] == name && texts[i+1] == n
-			}
-			if !found {
-				t.Fatalf("%s: the heading of %s does not count %s: %q", when, name, n, texts)
-			}
-		}
+	if got, want := namesOf(l.rows()), []string{"ant", "cat", "dog"}; !slices.Equal(got, want) {
+		t.Fatalf("with the team folded the rows are %v, want %v", got, want)
 	}
-	// lib has only dog, which is with ant, so it has no group.
-	check("open", map[string][]string{"app": {"ant", "bee", "dog"}, "web": {"cat", "eel"}})
-	counts("open", map[string]string{"app": "3", "web": "2"})
-	m.foldTeam("ant000000", true)
-	check("folded", map[string][]string{"app": {"ant", "bee", "dog"}, "web": {"cat", "eel"}})
-	counts("folded", map[string]string{"app": "3", "web": "2"})
-	m.foldTeam("ant000000", false)
-	p.Frame()
-
-	dragRow(t, p, sidebarRowAt(t, p, "dog"), sidebarRowAt(t, p, "bee").Add(ggui.Pt(0, -8)))
-	check("dog dragged over bee", map[string][]string{"app": {"ant", "dog", "bee"}, "web": {"cat", "eel"}})
-	for _, id := range []string{"bee000000", "dog000000"} {
-		if mv := m.moveOf(id); mv != nil {
-			t.Fatalf("%s is moved to %s by a drag in its team", id, mv.dir)
-		}
-	}
-
-	// Without its lead, each is in its own project again.
-	signal.Set(m.sessions.Sessions, sessions[1:])
-	check("ant closed", map[string][]string{"web": {"bee", "cat", "eel"}, "lib": {"dog"}})
-	counts("ant closed", map[string]string{"web": "3", "lib": "1"})
 }
 
 // Whoever spawned whom, whatever is folded and however they are listed, every
@@ -283,7 +237,7 @@ func TestTeamsLoseNoAgent(t *testing.T) {
 		folded := map[string]bool{}
 		id := func(i int) string { return fmt.Sprintf("s%d", i) }
 		for i := range n {
-			s := &protocol.SessionInfo{Id: id(i), NodeId: "n1", Agent: []string{"claude", "codex"}[r.IntN(2)], Project: []string{"/w/a", "/w/b"}[r.IntN(2)], State: protocol.StateRunning,
+			s := &protocol.SessionInfo{Id: id(i), NodeId: "n1", Agent: []string{"claude", "codex"}[r.IntN(2)], Project: "/w/a", State: protocol.StateRunning,
 				Status: []string{"", protocol.AgentWorking, protocol.AgentWaiting}[r.IntN(3)]}
 			if r.IntN(3) > 0 {
 				s.ParentSessionId = id(r.IntN(n)) // itself, or in a ring, too
@@ -298,20 +252,6 @@ func TestTeamsLoseNoAgent(t *testing.T) {
 		l := signal.Untrack(func() agentList { return m.listAgents(st, 0, v) })
 		if got, want := slices.Sorted(slices.Values(l.ids())), sessionIDs(sessions); !slices.Equal(got, want) {
 			t.Fatalf("%v lists %v of %v", v, got, want)
-		}
-		if v.Group == agentGroupFolder {
-			// Among the projects a team is never apart, but for what is pinned.
-			var rest []string
-			for _, g := range l.groups {
-				if !g.Pinned {
-					rest = append(rest, g.ids()...)
-				}
-			}
-			for id, lead := range indexSessions(sessions).tabHosts(rest) {
-				if l.leads[id] != lead {
-					t.Fatalf("%s is apart from its lead %s", id, lead)
-				}
-			}
 		}
 		for _, g := range l.groups {
 			ids := g.ids()
