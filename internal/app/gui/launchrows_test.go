@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/signal"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // A new session is listed under the agents, and takes the number after
@@ -71,6 +72,59 @@ func TestNewSessionsAreListedUnderTheAgents(t *testing.T) {
 	p.Frame()
 	if got, want := signal.Untrack(m.slotTabs), []string{"ant000000", "bee000000", "cow000000"}; !slices.Equal(got, want) {
 		t.Fatalf("started, the numbers go to %q, want %q", got, want)
+	}
+}
+
+// With the agents grouped by project, a new session is above the first
+// project's heading, after the chats pinned and those in no project, wherever
+// it is to start: under the last project it would look like one of its own.
+func TestNewSessionIsListedAboveTheProjects(t *testing.T) {
+	home := setHome(t)
+	in := func(id, dir string) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: id, Name: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
+	}
+	app, web, pinned, loose := in("app", "/w/app"), in("web", "/w/web"), in("pinned", "/w/app"), in("loose", home)
+	for _, c := range []struct {
+		name     string
+		sessions []*protocol.SessionInfo
+		dir      string
+		want     []string // "" is the new session
+	}{
+		{"in no project", []*protocol.SessionInfo{app, web, pinned, loose}, home, []string{"pinned", "loose", "", "app", "web"}},
+		{"in the first project", []*protocol.SessionInfo{app, web, pinned, loose}, "/w/app", []string{"pinned", "loose", "", "app", "web"}},
+		{"with no chat in no project", []*protocol.SessionInfo{app, web, pinned}, home, []string{"pinned", "", "app", "web"}},
+		{"with projects alone", []*protocol.SessionInfo{app, web}, home, []string{"", "app", "web"}},
+		{"beside one project", []*protocol.SessionInfo{app}, home, []string{"", "app"}},
+		{"in the only project", []*protocol.SessionInfo{app}, "/w/app", []string{"app", ""}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := noProjectModel(t)
+			signal.Set(m.sessions.Sessions, c.sessions)
+			signal.Set(m.Spaces, spaceList{Pinned: []string{"pinned"}})
+			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
+			p := newShortcutsProbe(t, m)
+			id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: c.dir})
+			m.setScope(scopeKey{})
+			p.Frame()
+			want := slices.Clone(c.want)
+			want[slices.Index(want, "")] = id
+			if got := signal.Untrack(m.slotTabs); !slices.Equal(got, want) {
+				t.Fatalf("the rows are %q, want %q", got, want)
+			}
+			// Drawn in that order too.
+			var last float64
+			for _, row := range want {
+				name := row
+				if row == id {
+					name = "New session"
+				}
+				at := sidebarRowAt(t, p, name)
+				if at.Y <= last {
+					t.Fatalf("%q is drawn at %v, not below the row before it", name, at.Y)
+				}
+				last = at.Y
+			}
+		})
 	}
 }
 
