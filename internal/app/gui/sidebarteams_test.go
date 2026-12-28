@@ -197,7 +197,7 @@ func TestATeamIsDraggedAsOne(t *testing.T) {
 }
 
 // Grouped by project, an agent is under the heading of the project it works in,
-// though its lead is in another; only those beside their lead are its team.
+// though its lead is in another. The lead's chevron folds them all.
 func TestATeamAcrossProjectsKeepsTheProjects(t *testing.T) {
 	m := newShortcutsTestModel(t)
 	sessions := teamSessions()
@@ -219,7 +219,7 @@ func TestATeamAcrossProjectsKeepsTheProjects(t *testing.T) {
 	if want := [][]string{{"ant", "bee"}, {"cat", "dog"}}; !slices.EqualFunc(got, want, slices.Equal) {
 		t.Fatalf("the projects list %v, want %v", got, want)
 	}
-	if got, want := namesOf(l.rows()), []string{"ant", "cat", "dog"}; !slices.Equal(got, want) {
+	if got, want := namesOf(l.rows()), []string{"ant"}; !slices.Equal(got, want) {
 		t.Fatalf("with the team folded the rows are %v, want %v", got, want)
 	}
 
@@ -232,6 +232,107 @@ func TestATeamAcrossProjectsKeepsTheProjects(t *testing.T) {
 	}
 	if want := [][]string{{"ant", "bee"}, {"cat", "dog"}}; !l.groups[0].Pinned || !slices.EqualFunc(got, want, slices.Equal) {
 		t.Fatalf("with the lead pinned the groups are %v, want %v", got, want)
+	}
+}
+
+// A chat in no project folds the agents it started in several: their rows go,
+// the projects' headings and counts stay, and opened each is back in its place.
+func TestATeamFoldsAcrossProjects(t *testing.T) {
+	home := setHome(t)
+	m := noProjectModel(t)
+	in := func(id, dir, lead string) *protocol.SessionInfo {
+		return &protocol.SessionInfo{Id: id, Name: id, NodeId: "local", Agent: "claude", Project: dir, ParentSessionId: lead, State: protocol.StateRunning, Status: protocol.AgentIdle}
+	}
+	signal.Set(m.sessions.Sessions, []*protocol.SessionInfo{
+		in("lead", home, ""), in("ant", "/w/notes", "lead"), in("bee", "/w/notes", "lead"), in("cat", "/w/notes", "bee"), in("dog", "/w/rain", "lead"),
+	})
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup, p.AgentCompact = agentSortName, agentGroupFolder, true })
+	p := newShortcutsProbe(t, m)
+	type text struct {
+		label string
+		at    ggui.Rect
+	}
+	var texts []text
+	p.OnInspect(func(f *inspect.Frame) {
+		f.DescribeAll()
+		texts = nil
+		for _, n := range f.Nodes {
+			if n.Name == "Text" {
+				texts = append(texts, text{n.Label, n.Rect})
+			}
+		}
+	})
+	heading := func(name, count string) ggui.Point {
+		t.Helper()
+		p.Frame()
+		for i := range len(texts) - 1 {
+			if texts[i].label == name && texts[i+1].label == count {
+				return texts[i].at.Center()
+			}
+		}
+		t.Fatalf("no heading %s counting %s: %v", name, count, texts)
+		return ggui.Point{}
+	}
+	check := func(when string, want ...string) {
+		t.Helper()
+		p.Frame()
+		if got := signal.Untrack(m.slotTabs); !slices.Equal(got, want) {
+			t.Fatalf("%s the rows are %v, want %v", when, got, want)
+		}
+		heading("notes", "3")
+		heading("rain", "1")
+	}
+	check("open,", "lead", "ant", "bee", "cat", "dog")
+	fold := func(name string) { // the lead's chevron, the first
+		t.Helper()
+		var top ggui.Found
+		for _, f := range p.FindAll(ggui.RoleButton) {
+			if f.Label == name && (top.Label == "" || f.Rect.Origin.Y < top.Rect.Origin.Y) {
+				top = f
+			}
+		}
+		if top.Label == "" {
+			t.Fatalf("no %q:\n%s", name, p.Semantics())
+		}
+		p.Click(top.Center())
+	}
+	fold("Collapse team")
+	check("folded,", "lead")
+	if !slices.ContainsFunc(texts, func(x text) bool { return x.label == "+4" }) {
+		t.Fatalf("it does not say how many it hides: %v", texts)
+	}
+	m.setAgentView(func(p *prefs) { p.AgentFilter = "waiting" })
+	signal.Update(m.sessions.Sessions, func(all []*protocol.SessionInfo) []*protocol.SessionInfo {
+		dog := in("dog", "/w/rain", "lead")
+		dog.Status = protocol.AgentWaiting
+		return append(slices.Clone(all[:4]), dog)
+	})
+	p.Frame()
+	if got := signal.Untrack(m.slotTabs); !slices.Equal(got, []string{"dog"}) {
+		t.Fatalf("those waiting are %v", got)
+	}
+	m.setAgentView(func(p *prefs) { p.AgentFilter = "" })
+	check("folded again,", "lead")
+
+	// A new session can be dropped on a project whose rows are all away.
+	id, l := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: home})
+	m.setScope(scopeKey{})
+	p.Frame()
+	dragRow(t, p, sidebarRowAt(t, p, "New session"), heading("rain", "1"))
+	m.setScope(scopeKey{})
+	check("with a new session dropped on rain", "lead", id)
+	if got := signal.Peek(l.Form).Project; got != "/w/rain" {
+		t.Fatalf("it is to start in %s", got)
+	}
+	m.closeLaunch(id)
+	m.setScope(scopeKey{})
+	p.Frame()
+	fold("Expand team")
+	check("opened,", "lead", "ant", "bee", "cat", "dog")
+	for _, id := range []string{"ant", "bee", "cat", "dog"} {
+		if mv := m.moveOf(id); mv != nil {
+			t.Fatalf("%s is moved to %s", id, mv.dir)
+		}
 	}
 }
 
@@ -248,7 +349,7 @@ func TestTeamsLoseNoAgent(t *testing.T) {
 		folded := map[string]bool{}
 		id := func(i int) string { return fmt.Sprintf("s%d", i) }
 		for i := range n {
-			s := &protocol.SessionInfo{Id: id(i), NodeId: "n1", Agent: []string{"claude", "codex"}[r.IntN(2)], Project: "/w/a", State: protocol.StateRunning,
+			s := &protocol.SessionInfo{Id: id(i), NodeId: "n1", Agent: []string{"claude", "codex"}[r.IntN(2)], Project: []string{"/w/a", "/w/b"}[r.IntN(2)], State: protocol.StateRunning,
 				Status: []string{"", protocol.AgentWorking, protocol.AgentWaiting}[r.IntN(3)]}
 			if r.IntN(3) > 0 {
 				s.ParentSessionId = id(r.IntN(n)) // itself, or in a ring, too
@@ -258,7 +359,7 @@ func TestTeamsLoseNoAgent(t *testing.T) {
 		}
 		signal.Set(m.sessions.Sessions, sessions)
 		signal.Set(m.sessions.FoldedTeams, folded)
-		signal.Update(m.Spaces, func(l spaceList) spaceList { l.Pinned = []string{id(r.IntN(n))}; return l })
+		signal.Update(m.Spaces, func(l spaceList) spaceList { l.Pinned = []string{id(r.IntN(2 * n))}; return l }) // half the time none
 		v := agentView{Group: agentGroups[r.IntN(len(agentGroups))], Sort: agentSorts[r.IntN(len(agentSorts))]}
 		l := signal.Untrack(func() agentList { return m.listAgents(st, 0, v) })
 		if got, want := slices.Sorted(slices.Values(l.ids())), sessionIDs(sessions); !slices.Equal(got, want) {
@@ -271,11 +372,50 @@ func TestTeamsLoseNoAgent(t *testing.T) {
 					t.Fatalf("%v: %s is not with its lead %s in %v", v, id, lead, ids)
 				}
 			}
-			for _, id := range ids {
-				if want := l.leads[id] == "" || !l.folded[l.leads[id]]; slices.Contains(l.rows(), id) != want {
-					t.Fatalf("%v: %s has a row: %v, want %v", v, id, !want, want)
+			for _, s := range g.Sessions {
+				if v.Group == agentGroupFolder && !g.Pinned && g.Key != sectionID(nil, s) {
+					t.Fatalf("%s of %s is listed in %q", s.Id, s.Project, g.Key)
 				}
 			}
+		}
+		rows := l.rows()
+		if got := signal.Untrack(func() []string { return m.listedRows(l, nil) }); !slices.Equal(got, rows) {
+			t.Fatalf("%v draws %v, want %v", v, got, rows)
+		}
+		// Who is folded away is so under a lead that has a row, to be opened by.
+		away := map[string]bool{}
+		for _, lead := range rows {
+			for _, id := range l.foldedUnder(lead) {
+				away[id] = true
+			}
+		}
+		for _, id := range l.ids() {
+			if slices.Contains(rows, id) == away[id] {
+				t.Fatalf("%v: %s has a row: %v, folded under one that has: %v", v, id, !away[id], away[id])
+			}
+		}
+		if v.Group == agentGroupFolder {
+			var pinned []string // with those a pinned lead takes along
+			if l.groups[0].Pinned {
+				pinned = l.groups[0].ids()
+			}
+			family := indexSessions(sessions)
+			for _, id := range l.ids() {
+				for _, lead := range family.ancestors(id) {
+					apart := slices.Contains(family.ancestors(lead), id) || l.leads[lead] != "" ||
+						slices.Contains(pinned, id) && !slices.Contains(pinned, lead)
+					if !apart && !l.leading(lead) {
+						t.Fatalf("%s has no chevron for %s", lead, id)
+					}
+					if !apart && folded[lead] && !away[id] {
+						t.Fatalf("%s has a row though %s is folded", id, lead)
+					}
+				}
+			}
+		}
+		signal.Set(m.sessions.FoldedTeams, nil)
+		if open := signal.Untrack(func() agentList { return m.listAgents(st, 0, v) }); !slices.Equal(open.rows(), l.ids()) {
+			t.Fatalf("%v: opened, the rows are %v, want %v", v, open.rows(), l.ids())
 		}
 	}
 }

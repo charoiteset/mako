@@ -20,7 +20,9 @@ import (
 // its own row first, a double rule, then theirs, those they spawned in turn
 // among them. A chevron before the lead's icon folds the rest away. A team
 // holds only what its group of the list does, so an agent whose lead is in
-// another group, or filtered out, has a row of its own.
+// another group, or filtered out, has a row of its own. Grouped by project,
+// the chevron folds those the lead has in other projects too, whose headings
+// stay.
 
 // teamed is ids with each team together, its lead first and the others in the
 // order they had. leads has the lead of each that is under one. A team goes
@@ -53,50 +55,94 @@ func teamed(ids []string, leads map[string]string, byLead bool) []string {
 // those waiting come first, one of its agents brings up the whole team. A
 // status picked shows all of that status, so no team is folded then.
 func (m *model) listTeams(l *agentList, family sessionIndex, v agentView) {
-	l.leads, l.folded = map[string]string{}, map[string]bool{}
-	folded := signal.Get(m.sessions.FoldedTeams)
+	l.leads, l.under, l.folded, l.hides = map[string]string{}, map[string][]string{}, map[string]bool{}, map[string]bool{}
+	defs := m.spaces().Projects
 	for i, g := range l.groups {
 		ids := g.ids()
-		leads := family.tabHosts(ids)
+		leads := map[string]string{}
 		if l.byProject() { // those pinned may be of several
-			defs := m.spaces().Projects
-			maps.DeleteFunc(leads, func(id, lead string) bool {
-				return sectionID(defs, family.byID[id]) != sectionID(defs, family.byID[lead])
-			})
+			in := map[string][]string{}
+			for _, s := range g.Sessions {
+				key := sectionID(defs, s)
+				in[key] = append(in[key], s.GetId())
+			}
+			for _, of := range in {
+				maps.Copy(leads, family.tabHosts(of))
+			}
+		} else {
+			leads = family.tabHosts(ids)
 		}
 		order := teamed(ids, leads, v.Sort == agentSortManual || v.Sort == agentSortName)
 		l.groups[i].Sessions = make([]*protocol.SessionInfo, len(order))
 		for j, id := range order {
 			l.groups[i].Sessions[j], _ = sessionIn(g.Sessions, id)
 		}
-		for id, lead := range leads {
-			l.leads[id] = lead
-			if folded[lead] && v.Filter == "" {
-				l.folded[lead] = true
-			}
+		maps.Copy(l.leads, leads)
+	}
+	l.findUnder(family)
+	folded := signal.Get(m.sessions.FoldedTeams)
+	for lead, ids := range l.under {
+		if !folded[lead] || v.Filter != "" {
+			continue
+		}
+		l.folded[lead] = true
+		for _, id := range ids {
+			l.hides[id] = true
 		}
 	}
 }
 
-// leading reports whether agent id has others listed under it, folded or not.
-func (l agentList) leading(id string) bool {
-	for _, lead := range l.leads {
-		if lead == id {
+// findUnder finds the agents each lead folds away: those of its team and, among
+// the projects, all it spawned in any of them, and they in turn. One pinned
+// without its lead stays, and one in another's team has no chevron of its own.
+func (l *agentList) findUnder(family sessionIndex) {
+	if !l.byProject() {
+		for _, id := range l.ids() {
+			if lead := l.leads[id]; lead != "" {
+				l.under[lead] = append(l.under[lead], id)
+			}
+		}
+		return
+	}
+	pinned := map[string]bool{} // of each agent listed, whether it is
+	for _, g := range l.groups {
+		for _, id := range g.ids() {
+			pinned[id] = g.Pinned
+		}
+	}
+	for _, id := range l.ids() {
+		for _, lead := range family.ancestors(id) {
+			at, listed := pinned[lead]
+			if !listed || l.leads[lead] != "" || pinned[id] && !at || slices.Contains(family.ancestors(lead), id) {
+				continue
+			}
+			l.under[lead] = append(l.under[lead], id)
+		}
+	}
+}
+
+// leading reports whether agent id has a team to fold, folded or not.
+func (l agentList) leading(id string) bool { return len(l.under[id]) > 0 }
+
+// carded reports whether agent id has rows of its team on a card under it.
+func (l agentList) carded(id string) bool {
+	for kid, lead := range l.leads {
+		if lead == id && !l.hidden(kid) {
 			return true
 		}
 	}
 	return false
 }
 
-// hidden reports whether agent id's team is folded over it.
-func (l agentList) hidden(id string) bool { return l.folded[l.leads[id]] }
+// hidden reports whether agent id is folded away under one that leads it.
+func (l agentList) hidden(id string) bool { return l.hides[id] }
 
-// foldedUnder are the agents hidden in the folded team of lead.
+// foldedUnder are the agents the folded team of lead hides.
 func (l agentList) foldedUnder(lead string) []string {
 	if !l.folded[lead] {
 		return nil
 	}
-	return slices.DeleteFunc(l.ids(), func(id string) bool { return l.leads[id] != lead })
+	return l.under[lead]
 }
 
 // rows are the agents the list has rows of, from its top.
@@ -215,8 +261,8 @@ type teamToggleKey struct{ row agentRowKey }
 
 // teamLeadRow is row, a team lead's, with the chevron that folds its team, or
 // opens it over the agents hidden, in the margin before its icon, so that what
-// is in the row lines up with those around it.
-func teamLeadRow(m *model, row ggui.Widget, key agentRowKey, hidden []string) ggui.Widget {
+// is in the row lines up with those around it, on the team's card or not.
+func teamLeadRow(m *model, row ggui.Widget, key agentRowKey, hidden []string, carded bool) ggui.Widget {
 	folded := len(hidden) > 0
 	label := pick(folded, T("Expand team"), T("Collapse team"))
 	face := ggui.Reactive(func() ggui.Widget {
@@ -224,7 +270,7 @@ func teamLeadRow(m *model, row ggui.Widget, key agentRowKey, hidden []string) gg
 	})
 	chevron := ui.ButtonWith(face, func(ggui.UI) { m.foldTeam(key.id, !folded) }).
 		Ghost().Pad(0).Radius(4).Name(label).Key(teamToggleKey{key})
-	return surface.Widget(&teamLead{row: row, chevron: ui.Tooltip(chevron, label), out: pick(folded, 0, teamFrameSide)})
+	return surface.Widget(&teamLead{row: row, chevron: ui.Tooltip(chevron, label), out: pick(carded, teamFrameSide, 0)})
 }
 
 // teamChevronWidth is how much of a row's start its chevron takes.
