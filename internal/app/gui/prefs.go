@@ -176,6 +176,11 @@ func (p prefs) normalized() prefs {
 	if _, ok := skin.ParseHex(p.AgentProgressColor); !ok {
 		p.AgentProgressColor = d.AgentProgressColor
 	}
+	if c, ok := skin.ParseHex(p.AgentDoneColor); ok {
+		p.AgentDoneColor = skin.HexString(c)
+	} else {
+		p.AgentDoneColor = d.AgentDoneColor
+	}
 	switch p.CursorStyle {
 	case "block", "bar", "underline":
 	default:
