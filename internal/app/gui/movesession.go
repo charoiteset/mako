@@ -377,7 +377,8 @@ func (m *model) spaceOfSession(s *protocol.SessionInfo) string {
 }
 
 // landMove shows the session of mv, now moved, where it went, its tabs with
-// it. Put in another space while it moved, it stays in that one.
+// it, and leaves those it spawned where they are. Put in another space while
+// it moved, it stays in that one.
 func (m *model) landMove(mv *folderMove, res *protocol.SwitchSessionAgentResult) {
 	mv.moved = time.Now()
 	old, _ := m.session(mv.id)
@@ -385,9 +386,10 @@ func (m *model) landMove(mv *folderMove, res *protocol.SwitchSessionAgentResult)
 	if from != mv.from {
 		to = from
 	}
+	was := m.whereabouts()
 	m.showSwitchedSession(mv.id, res)
 	if now, ok := m.session(mv.id); ok {
-		m.updateSpaces(m.moving(to, nil, []*protocol.SessionInfo{now}))
+		m.updateSpaces(m.holdSpawned(now, was, m.moving(to, nil, []*protocol.SessionInfo{now})))
 		m.moveProjectTab(now, section, from)
 	}
 	detail := ""
