@@ -18,7 +18,7 @@ import (
 func TestNewSessionsAreListedUnderTheAgents(t *testing.T) {
 	m := newShortcutsTestModel(t)
 	signal.Set(m.sessions.Sessions, slotSessions("ant", "bee"))
-	m.setAgentView(func(p *prefs) { p.AgentSort = agentSortName })
+	m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupNone })
 	p := newShortcutsProbe(t, m)
 
 	press := func(chord, want string) {
@@ -83,26 +83,27 @@ func TestNewSessionIsListedAboveTheProjects(t *testing.T) {
 	in := func(id, dir string) *protocol.SessionInfo {
 		return &protocol.SessionInfo{Id: id, Name: id, NodeId: "local", Agent: "claude", Project: dir, State: protocol.StateRunning, Status: protocol.AgentIdle}
 	}
-	app, web, pinned, loose := in("app", "/w/app"), in("web", "/w/web"), in("pinned", "/w/app"), in("loose", home)
+	// Not called as their projects, whose rows are buttons too.
+	app, web, pinned, loose := in("ant", "/w/app"), in("bee", "/w/web"), in("pinned", "/w/app"), in("loose", home)
 	for _, c := range []struct {
 		name     string
 		sessions []*protocol.SessionInfo
 		dir      string
 		want     []string // "" is the new session
 	}{
-		{"in no project", []*protocol.SessionInfo{app, web, pinned, loose}, home, []string{"pinned", "loose", "", "app", "web"}},
-		{"in the first project", []*protocol.SessionInfo{app, web, pinned, loose}, "/w/app", []string{"pinned", "loose", "", "app", "web"}},
-		{"with no chat in no project", []*protocol.SessionInfo{app, web, pinned}, home, []string{"pinned", "", "app", "web"}},
-		{"with projects alone", []*protocol.SessionInfo{app, web}, home, []string{"", "app", "web"}},
-		{"beside one project", []*protocol.SessionInfo{app}, home, []string{"", "app"}},
-		{"in the only project", []*protocol.SessionInfo{app}, "/w/app", []string{"app", ""}},
+		{"in no project", []*protocol.SessionInfo{app, web, pinned, loose}, home, []string{"pinned", "loose", "", "ant", "bee"}},
+		{"in the first project", []*protocol.SessionInfo{app, web, pinned, loose}, "/w/app", []string{"pinned", "loose", "", "ant", "bee"}},
+		{"with no chat in no project", []*protocol.SessionInfo{app, web, pinned}, home, []string{"pinned", "", "ant", "bee"}},
+		{"with projects alone", []*protocol.SessionInfo{app, web}, home, []string{"", "ant", "bee"}},
+		{"beside one project", []*protocol.SessionInfo{app}, home, []string{"", "ant"}},
+		{"in the only project", []*protocol.SessionInfo{app}, "/w/app", []string{"ant", ""}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := noProjectModel(t)
 			signal.Set(m.sessions.Sessions, c.sessions)
-			signal.Set(m.Spaces, spaceList{Pinned: []string{"pinned"}})
 			m.setAgentView(func(p *prefs) { p.AgentSort, p.AgentGroup = agentSortName, agentGroupFolder })
 			p := newShortcutsProbe(t, m)
+			signal.Update(m.Spaces, func(l spaceList) spaceList { l.Pinned = []string{"pinned"}; return l })
 			id, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "local", Project: c.dir})
 			m.setScope(scopeKey{})
 			p.Frame()

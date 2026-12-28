@@ -223,6 +223,11 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 	}
 	pinnedSessions := signal.Get(st.pinned)
 	family := indexSessions(sessions)
+	// Among the projects one pinned takes along only those beside it in its own.
+	withPinned := func(s *protocol.SessionInfo) bool {
+		host := family.byID[family.hostIn(pinnedSessions, s.GetId())]
+		return host != nil && (!l.byProject() || sectionID(defs, host) == sectionID(defs, s))
+	}
 	var pinned, rest []*protocol.SessionInfo
 	sectionOf := map[string]int{}
 	for gi, g := range groups {
@@ -242,7 +247,7 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 				continue
 			}
 			switch {
-			case slices.Contains(pinnedSessions, s.GetId()), in && family.hostIn(pinnedSessions, s.GetId()) != "":
+			case slices.Contains(pinnedSessions, s.GetId()), in && withPinned(s):
 				pinned = append(pinned, s)
 			case in:
 				rest = append(rest, s)

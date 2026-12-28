@@ -58,6 +58,12 @@ func (m *model) listTeams(l *agentList, family sessionIndex, v agentView) {
 	for i, g := range l.groups {
 		ids := g.ids()
 		leads := family.tabHosts(ids)
+		if l.byProject() { // those pinned may be of several
+			defs := m.spaces().Projects
+			maps.DeleteFunc(leads, func(id, lead string) bool {
+				return sectionID(defs, family.byID[id]) != sectionID(defs, family.byID[lead])
+			})
+		}
 		order := teamed(ids, leads, v.Sort == agentSortManual || v.Sort == agentSortName)
 		l.groups[i].Sessions = make([]*protocol.SessionInfo, len(order))
 		for j, id := range order {

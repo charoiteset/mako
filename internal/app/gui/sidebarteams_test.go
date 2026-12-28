@@ -222,6 +222,17 @@ func TestATeamAcrossProjectsKeepsTheProjects(t *testing.T) {
 	if got, want := namesOf(l.rows()), []string{"ant", "cat", "dog"}; !slices.Equal(got, want) {
 		t.Fatalf("with the team folded the rows are %v, want %v", got, want)
 	}
+
+	// Pinned, the lead takes along only those of its own project.
+	signal.Update(m.Spaces, func(l spaceList) spaceList { l.Pinned = []string{sessions[0].Id}; return l })
+	l = signal.Untrack(func() agentList { return m.listAgents(st, 0, signal.Peek(st.view)) })
+	got = nil
+	for _, g := range l.groups {
+		got = append(got, namesOf(g.ids()))
+	}
+	if want := [][]string{{"ant", "bee"}, {"cat", "dog"}}; !l.groups[0].Pinned || !slices.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("with the lead pinned the groups are %v, want %v", got, want)
+	}
 }
 
 // Whoever spawned whom, whatever is folded and however they are listed, every

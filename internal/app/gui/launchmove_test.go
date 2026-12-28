@@ -257,7 +257,13 @@ func TestNewSessionDroppedOnEmptyProjectIsListedInIt(t *testing.T) {
 	}
 
 	// Back to a project with agents, the empty one's heading goes.
-	dragRow(t, p, sidebarRowAt(t, p, "New session"), sidebarRowAt(t, p, "cat"))
+	var placed ggui.Point // the lower of the two, the other being above the projects
+	for _, f := range p.FindAll(ggui.RoleButton) {
+		if c := f.Center(); f.Label == "New session" && f.Rect.Origin.X < 200 && c.Y > placed.Y {
+			placed = c
+		}
+	}
+	dragRow(t, p, placed, sidebarRowAt(t, p, "cat"))
 	m.setScope(scopeKey{})
 	p.Frame()
 	if keys, _ := groups(); len(keys) != 2 || signal.Peek(l.Form).Project != "/w/c" {
