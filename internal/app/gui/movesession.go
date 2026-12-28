@@ -570,8 +570,11 @@ func agentGroupDrop(m *model, w ggui.Widget, g sessionGroup, rows []string, plac
 		if isLaunchTab(d.ID) {
 			return !slices.Contains(rows, d.ID)
 		}
+		if _, own := sessionIn(g.Sessions, d.ID); own {
+			return m.canCancelMove(d.ID)
+		}
 		_, ok := m.session(d.ID)
-		return ok && (m.canCancelMove(d.ID) || !slices.ContainsFunc(g.Sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == d.ID }))
+		return ok && !slices.Contains(rows, d.ID) // or it is here with its team
 	}).OnHover(signal.Setter(over))
 }
 
