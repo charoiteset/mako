@@ -183,9 +183,9 @@ func (m *model) activateScopedSession(k scopeKey) {
 			}
 		}
 	}
-	// 2. Look for any existing session of k.
+	// 2. Look for any existing session of k that is not archived.
 	for _, s := range m.sessions.peekList() {
-		if k.holds(sessionScope(defs, s)) {
+		if k.holds(sessionScope(defs, s)) && !m.archived(s.GetId()) {
 			m.showTab(s.GetId())
 			return
 		}
@@ -345,7 +345,7 @@ func (m *model) spaceSectionsOf(st sidebarState, i int, sessions []*protocol.Ses
 			w.kept[key] = at
 		}
 	}
-	return w.groups(i, all)
+	return hideArchived(w.groups(i, all), p.spaceList)
 }
 
 // setProjectMachine sets the machine filter for the sidebar's project list
@@ -668,20 +668,9 @@ func (t treeRows) project(g sessionGroup) []ggui.Widget {
 	}
 	// A folder pinned shows with the pins, unless the project is pinned
 	// too and shows there whole.
-	var matching []int
-	for j, r := range g.Def.Roots {
-		if rootHasMachine(g, j, r, t.machine) {
-			matching = append(matching, j)
-		}
-	}
-	if len(matching) == 0 {
-		for j := range g.Def.Roots {
-			matching = append(matching, j)
-		}
-	}
 	whole := t.pinned(key)
 	var shown []int
-	for _, j := range matching {
+	for _, j := range m.shownRoots(g, t.machine) {
 		if whole || !t.pinned(scopeKey{Section: g.Key, Root: rootKey(g.Def.Roots[j])}) {
 			shown = append(shown, j)
 		}
@@ -751,7 +740,7 @@ func (t treeRows) pinnedRows(groups []sessionGroup) []ggui.Widget {
 		if g.Def != nil {
 			j = slices.IndexFunc(g.Def.Roots, func(r projectRoot) bool { return rootKey(r) == k.Root })
 		}
-		if j < 0 || !rootHasMachine(g, j, g.Def.Roots[j], t.machine) {
+		if j < 0 || !rootHasMachine(g, j, g.Def.Roots[j], t.machine) || rootArchived(m.spaces().ArchivedProjects, g, j) {
 			continue
 		}
 		var sessions []*protocol.SessionInfo
@@ -820,7 +809,7 @@ func projectRowMenu(m *model, g sessionGroup, name string, key scopeKey) []ui.Me
 	if item := projectLocationItem(m, g); item != nil {
 		items = append(items, item)
 	}
-	items = append(items, pinItem(m, key), ui.MenuSeparator())
+	items = append(items, pinItem(m, key), archiveProjectItem(m, g, key, name), ui.MenuSeparator())
 	return append(items, projectMenu(m, g, name)...)
 }
 
@@ -828,7 +817,7 @@ func projectRowMenu(m *model, g sessionGroup, name string, key scopeKey) []ui.Me
 func folderRowMenu(m *model, g sessionGroup, j int, r projectRoot) []ui.MenuEntry {
 	label := r.label()
 	key := scopeKey{Section: g.Key, Root: rootKey(r)}
-	items := []ui.MenuEntry{pinItem(m, key)}
+	items := []ui.MenuEntry{pinItem(m, key), archiveProjectItem(m, g, key, "#"+label)}
 	for _, l := range r.Locations {
 		items = append(items, ui.MenuItem(Tf("New session on %s", nodeName(m.sessions.peekNodes(), l.Node)), func(ggui.UI) { m.openNew(l.Node, l.Path) }))
 	}
@@ -852,8 +841,29 @@ func (m *model) rootLocation(g sessionGroup, r projectRoot) (node, path string) 
 
 // groupLocation picks where a project section starts a new session by
 // default: on this machine when any of its folders is here (preferring the
-// first root's local folder), else the section's default location.
+// first root's local folder), else the section's default location. With
+// some of its folders archived, it is among the others.
 func (m *model) groupLocation(g sessionGroup) (node, path string) {
+	if g.multiRoot() {
+		shown := signal.Untrack(func() []int { return m.shownRoots(g, "") })
+		if len(shown) < len(g.Def.Roots) {
+			for _, j := range shown {
+				// Without a folder, its location is the section's: this one.
+				if r := g.Def.Roots[j]; len(r.Locations) > 0 {
+					at, dir := m.rootLocation(g, r)
+					if m.onThisMachine(at) && dir != "" {
+						return at, dir
+					}
+					if node == "" && path == "" {
+						node, path = at, dir
+					}
+				}
+			}
+			if node != "" || path != "" {
+				return node, path
+			}
+		}
+	}
 	if g.Def != nil && len(g.Def.Roots) > 0 {
 		if k := slices.IndexFunc(g.Def.Roots[0].Locations, func(f fileRoot) bool { return m.onThisMachine(f.Node) && f.Path != "" }); k >= 0 {
 			return g.Def.Roots[0].Locations[k].Node, g.Def.Roots[0].Locations[k].Path

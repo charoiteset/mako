@@ -199,6 +199,12 @@ func (m *model) listAgentsOf(st sidebarState, i int, scope scopeKey, pins []scop
 	defs := m.spaces().Projects
 	if at := slices.IndexFunc(groups, func(g sessionGroup) bool { return !g.None && g.Key == l.scope.Section }); at >= 0 {
 		l.section = &groups[at]
+		if d := l.section.Def; d != nil {
+			// A folder archived has no row to be picked in.
+			if j := slices.IndexFunc(d.Roots, func(r projectRoot) bool { return rootKey(r) == scope.Root }); j >= 0 && rootArchived(m.spaces().ArchivedProjects, *l.section, j) {
+				l.scope.Root = ""
+			}
+		}
 	} else {
 		l.scope = scopeKey{}
 	}
@@ -367,7 +373,9 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	})
 	// The foot leaves room for the spaces' dots, which float over it
 	// (sidebar), staying put as a swipe moves the list.
-	body := widget.FadeEdges(skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter(), 0, 0, 56, 0)
+	scroll := &widget.ScrollController{}
+	m.chrome.agentScrolls[i] = scroll
+	body := widget.FadeEdges(skin.Scroll(widget.Padding(reveal.rows(rows), 0, 0, reveal.foot, 8)).Gutter().Controller(scroll), 0, 0, 56, 0)
 	return widget.Column(head, filter, widget.Expanded(body)).Stretch()
 }
 
